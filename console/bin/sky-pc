@@ -800,7 +800,12 @@ def antes_do_jogo_heroic():
 def mangohud_env():
     """13.44: o MangoHud dentro do Flatpak (extensão do Flathub). O sky-run manda SKY_MANGOHUD=1 quando a
     Medição de desempenho está ligada; o MANGOHUD_CONFIG é o mesmo dos emuladores (contador + log no HD)."""
-    if os.environ.get("SKY_MANGOHUD") != "1":
+    # 13.52: DESLIGADO nos jogos de PC. Com a extensão instalada (13.48), MANGOHUD=1 fez os jogos do Heroic
+    # "carregarem e não abrirem" (28/11: Hogwarts e Witcher com GPU em 0% até fechar pelo Home) — o mesmo
+    # travamento de quando a opção MangoHud do próprio Heroic estava ligada (25/11). Até achar a combinação
+    # que funciona (MangoHud + Proton-CachyOS + lsfg-vk), só liga com o arquivo de teste abaixo.
+    teste = os.path.exists(os.path.join(HOME, ".config/skystation/pc-mangohud-teste"))
+    if os.environ.get("SKY_MANGOHUD") != "1" or not teste:
         return ["--env=MANGOHUD=0", "--env=DISABLE_MANGOHUD=1"]
     if not mangohud_flatpak():
         # 13.48: sem a extensão o contador some calado. Pede a instalação (root, em segundo plano) e avisa.
