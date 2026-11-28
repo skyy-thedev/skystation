@@ -255,6 +255,9 @@ var store_job: String = ""      # slug baixando agora
 var job_p: float = -1.0
 var store_quieto_t: float = 0.0   # há quanto tempo nada muda na loja (parada = não redesenha)
 var store_economia: bool = false
+var menu_economia: bool = false   # 13.51: modo leve com o menu parado: só redesenha 1x por segundo
+var leve_quieto_t: float = 0.0
+var leve_redraw_t: float = 0.0
 var bg_mat: ShaderMaterial
 var font: Font
 var font_bold: Font
@@ -480,7 +483,7 @@ func _process(delta: float) -> void:
 		if not OS.is_process_running(running_pid):
 			_on_game_closed()
 		elif not splash_dormindo:
-			if t - launch_t < SPLASH_ANIMADO or not abrindo.is_empty():
+			if t - launch_t < (2.0 if modo_leve else SPLASH_ANIMADO) or not abrindo.is_empty():   # 13.51: leve dorme logo
 				queue_redraw()   # abertura animada enquanto o emulador carrega
 			else:
 				splash_dormindo = true
@@ -524,7 +527,7 @@ func _process(delta: float) -> void:
 		_check_update()
 	_tick_music(delta)
 	_tick_idle(delta)
-	slider_t = move_toward(slider_t, 1.0 if slider_kind != "" else 0.0, delta * 8.0)
+	slider_t = move_toward(slider_t, 1.0 if slider_kind != "" else 0.0, delta * (999.0 if modo_leve else 8.0))
 
 	if toast_t > 0.0:
 		toast_t -= delta
@@ -532,13 +535,19 @@ func _process(delta: float) -> void:
 	if t >= loja_at and not loja_busy and running_pid == -1:
 		_loja_refresh()
 	_store_economia()
-	if not store_economia:
+	_menu_economia(delta)
+	if not store_economia and not menu_economia:
 		queue_redraw()
+	elif menu_economia:
+		leve_redraw_t += delta
+		if leve_redraw_t >= 1.0:       # relógio, avisos e downloads continuam atualizando
+			leve_redraw_t = 0.0
+			queue_redraw()
 	if tr_kind != "":
 		tr_t += delta
-		if tr_kind == "abrir" and tr_t >= TR_ABRIR:
+		if tr_kind == "abrir" and (tr_t >= TR_ABRIR or modo_leve):
 			_launch_now(tr_g)
-		elif tr_kind == "fechar" and tr_t >= TR_FECHAR:
+		elif tr_kind == "fechar" and (tr_t >= TR_FECHAR or modo_leve):
 			tr_kind = ""
 		return   # sem controle durante a transição
 
@@ -547,7 +556,7 @@ func _process(delta: float) -> void:
 	if hub != null and hub.visible:
 		return   # 13.25: a SkyNetwork em tela cheia cuida dos próprios botões
 	cooldown = max(0.0, cooldown - delta)
-	quem_t = move_toward(quem_t, 1.0 if quem_open else 0.0, delta * 6.0)
+	quem_t = move_toward(quem_t, 1.0 if quem_open else 0.0, delta * (999.0 if modo_leve else 6.0))
 	if quem_pendente and intro_t >= INTRO_LEN:
 		quem_pendente = false
 		_quem_ao_ligar()
@@ -569,14 +578,16 @@ func _process(delta: float) -> void:
 			_toast("A instalação continua em segundo plano", 2.5, "download")
 	elif (busy_msg == "" or (store_open and job_tool == "sky-store")) and not dimmed:
 		_handle_input(delta)
-	var k := 1.0 - exp(-delta * 11.0)
+	# 13.51: no modo leve nada desliza: tudo vai direto para o lugar (menu estático, menos quadros para desenhar)
+	var vel := 999.0 if modo_leve else 1.0
+	var k := 1.0 if modo_leve else 1.0 - exp(-delta * 11.0)
 	cat_smooth = lerp(cat_smooth, float(cat), k)
 	item_smooth = lerp(item_smooth, float(_cur_item()), k)
-	panel_t = move_toward(panel_t, 1.0 if panel_open else 0.0, delta * 6.0)
-	picker_t = move_toward(picker_t, 0.0 if picker.is_empty() else 1.0, delta * 8.0)
-	notif_t = move_toward(notif_t, 1.0 if notif_open else 0.0, delta * 6.5)
+	panel_t = move_toward(panel_t, 1.0 if panel_open else 0.0, delta * 6.0 * vel)
+	picker_t = move_toward(picker_t, 0.0 if picker.is_empty() else 1.0, delta * 8.0 * vel)
+	notif_t = move_toward(notif_t, 1.0 if notif_open else 0.0, delta * 6.5 * vel)
 	_tick_store(delta)
-	notif_scroll = lerp(notif_scroll, float(notif_sel), 1.0 - exp(-delta * 12.0))
+	notif_scroll = lerp(notif_scroll, float(notif_sel), 1.0 if modo_leve else 1.0 - exp(-delta * 12.0))
 
 
 # ---------------------------------------------------------------- entradas
@@ -636,6 +647,7 @@ func _input(event: InputEvent) -> void:
 	if not real or not event.is_pressed() and not event is InputEventJoypadMotion:
 		return
 	idle_t = 0.0
+	leve_quieto_t = 0.0
 	off_countdown = -1.0
 	if dimmed:
 		_wake()
@@ -1927,6 +1939,8 @@ func _on_game_closed() -> void:
 		fundo_video.visible = true
 		fundo_video.paused = modo_leve
 	OS.low_processor_usage_mode = false
+	menu_economia = false
+	leve_quieto_t = 0.0
 	_apply_power_mode()
 	_report_exit()
 	reload_at = t + 0.3   # tempo de jogo e capturas novas
@@ -2446,7 +2460,7 @@ func _fundo_escolher() -> void:
 			for i in r.get("itens", []):
 				opts.append([str(i["nome"]) + ("  (animado)" if str(i["tipo"]) == "video" else ""), str(i["arquivo"])])
 		if opts.size() == 1:
-			_toast("Nenhum papel de parede achado: crie a pasta \"wallpapers\" no HD e coloque imagens ou vídeos nela", 6.0, "palette")
+			_toast("Nenhum papel de parede achado: Atualize o SkyStation ou crie a pasta \"wallpapers\" no HD", 6.0, "palette")
 			return
 		_picker_open("Papel de parede", opts, str(fundo.get("arquivo", "")), func(v): _fundo_definir(str(v))))
 
@@ -4597,7 +4611,24 @@ func _store_economia() -> void:
 	if parada == store_economia:
 		return
 	store_economia = parada
-	OS.low_processor_usage_mode = parada
+	OS.low_processor_usage_mode = parada or menu_economia
+	queue_redraw()
+
+
+func _menu_economia(delta: float) -> void:
+	# 13.51: modo leve + menu sem ninguém mexendo há meio segundo = o Godot para de desenhar a 30 quadros e
+	# passa a 1 quadro por segundo (CPU e GPU livres para downloads, Steam/Heroic e o resto do sistema).
+	leve_quieto_t += delta
+	if Input.is_anything_pressed() or _nav_dir() != Vector2i.ZERO:
+		leve_quieto_t = 0.0
+	var tela_extra := (settings != null and settings.visible) or (hub != null and hub.visible)
+	var parado := modo_leve and not store_open and not tela_extra and leve_quieto_t > 0.5 and toast_t <= 0.0 \
+		and tr_kind == "" and busy_msg == "" and intro_t >= INTRO_LEN and not dimmed and running_pid == -1
+	if parado == menu_economia:
+		return
+	menu_economia = parado
+	leve_redraw_t = 0.0
+	OS.low_processor_usage_mode = parado or store_economia
 	queue_redraw()
 
 

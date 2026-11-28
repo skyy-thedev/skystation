@@ -9,6 +9,7 @@ Pastas procuradas (qualquer maiúscula/minúscula): "wallpapers" ou "papeis de p
 (na raiz, em SkyStation\\ ou dentro do SKYROMS), no pendrive de jogos e em ~/skystation/wallpapers.
 O menu (Godot) só toca vídeo Ogg Theora: MP4, WebM, MKV, MOV e GIF são convertidos uma vez com o ffmpeg
 (sem som, até 1280 px de largura) e guardados em ~/.cache/skystation/fundos.
+13.51: também lista os 3 fundos animados de fábrica (/opt/skystation/fundos): Cidade Neon, Órbita e Entardecer.
 """
 import glob
 import hashlib
@@ -24,6 +25,9 @@ CACHE = os.path.join(HOME, ".cache/skystation/fundos")
 CONF = os.path.join(HOME, ".config/skystation/fundo")
 IMAGEM = (".jpg", ".jpeg", ".png", ".webp")
 VIDEO = (".mp4", ".webm", ".mkv", ".mov", ".avi", ".gif", ".ogv")
+# 13.51: fundos animados originais que vêm com o sistema (gerados por tools/fundos.py)
+FABRICA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fundos")
+NOMES_FABRICA = {"neon": "Cidade Neon", "orbita": "Órbita", "entardecer": "Entardecer no Lago"}
 NOME_PASTA = re.compile(r"^(wallpapers?|papeis[ _-]de[ _-]parede|papéis[ _-]de[ _-]parede|fundos?)$", re.I)
 
 
@@ -64,6 +68,10 @@ def cache_de(arq):
 
 def listar():
     itens = []
+    for chave, nome in NOMES_FABRICA.items():
+        c = os.path.join(FABRICA, chave + ".ogv")
+        if os.path.isfile(c):
+            itens.append({"nome": "SkyStation · " + nome, "arquivo": c, "tipo": "video", "pronto": c, "fabrica": True})
     for p in pastas():
         for a in sorted(os.listdir(p), key=str.lower):
             c = os.path.join(p, a)

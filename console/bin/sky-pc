@@ -6,6 +6,7 @@
     sky-pc jogar epic <AppName>    abre o jogo pelo Heroic (Epic)
     sky-pc steam | heroic     abre o app (entrar na conta, baixar jogos, configurar)
     sky-pc estado             JSON: bibliotecas achadas, apps instalados, jogos
+    sky-pc fechar <id>        13.51: fecha o jogo de PC de verdade (Home → Fechar jogo)
 
 As bibliotecas são achadas e montadas pelo skystation-pcjogos (root), em /mnt/pc/steamN e /mnt/pc/epicN.
 Steam e Heroic são os Flatpaks oficiais do Flathub (instalados pela SkyStore). Cada jogo vira uma pasta em
@@ -834,9 +835,10 @@ def rodar_heroic_com_xpad(url, gid=""):
         proc_x = subprocess.Popen([xpad], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                                   env={**os.environ, "SKY_XPAD_PAI": str(os.getpid())})
         # "Fechar jogo" no menu Home manda SIGTERM: sai pelo finally e desliga o espelho
-        signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
         if ign:
             env_args = [f"--env=SDL_GAMECONTROLLER_IGNORE_DEVICES={ign}", "--env=SDL_JOYSTICK_HIDAPI=0"]
+    # 13.51: o SIGTERM leva o jogo junto (antes só saía o sky-pc e o Wine seguia rodando por cima da tela)
+    signal.signal(signal.SIGTERM, lambda *a: (fechar_jogo(gid), sys.exit(0)))
     # 13.43: geração de quadros ligada → o jogo fica preso em tela ÷ multiplicador (DXVK = DX9-11, vkd3d = DX12)
     lim = limite_fps(gid)
     if lim:
@@ -889,8 +891,104 @@ def jogar_steam(appid):
             open(marca, "w").close()
         elif os.path.exists(marca):
             os.remove(marca)
-    os.execvp("flatpak", ["flatpak", "run", "--unset-env=QT_QPA_PLATFORM"] + mangohud_env() +
-              [STEAM_ID, "-gamepadui", f"steam://rungameid/{appid}"])
+    # 13.51: antes o sky-pc virava a própria Steam (exec). Com a Steam já aberta, o comando voltava na hora e o
+    # SkyStation achava que o jogo tinha acabado; o Home não tinha o que fechar e o jogo ficava por cima da tela.
+    # Agora a Steam roda à parte e o sky-pc fica de "sentinela" do jogo (o reaper "SteamLaunch AppId=N").
+    signal.signal(signal.SIGTERM, lambda *a: (fechar_jogo(f"pc-steam-{appid}"), sys.exit(0)))
+    subprocess.Popen(["flatpak", "run", "--unset-env=QT_QPA_PLATFORM"] + mangohud_env() +
+                     [STEAM_ID, "-gamepadui", f"steam://rungameid/{appid}"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    viu, inicio = False, time.time()
+    while True:
+        time.sleep(2)
+        tem = bool(_jogo_steam(appid))
+        if tem:
+            viu = True
+        elif viu:
+            break                                # o jogo fechou sozinho (saiu pelo menu do jogo)
+        elif time.time() - inicio > 30 and not rodando("steamwebhelper|ubuntu12_32/steam"):
+            break                                # a Steam fechou antes de abrir o jogo (login cancelado etc.)
+    fechar_steam()                               # Steam aberta à toa = RAM e o DualShock presos nela
+    return 0
+
+
+def _processos():
+    """pid -> (pai, linha de comando), lendo o /proc (os processos dentro do Flatpak também aparecem)."""
+    out = {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat") as f:
+                pai = int(f.read().rsplit(")", 1)[1].split()[1])
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+            if os.stat(f"/proc/{d}").st_uid == os.getuid():
+                out[int(d)] = (pai, cmd)
+        except (OSError, ValueError, IndexError):
+            pass
+    return out
+
+
+def _arvore(raizes, procs):
+    """As raízes e todos os descendentes (filhos, netos...)."""
+    filhos = {}
+    for pid, (pai, _) in procs.items():
+        filhos.setdefault(pai, []).append(pid)
+    vistos, fila = set(), list(raizes)
+    while fila:
+        p = fila.pop()
+        if p in vistos:
+            continue
+        vistos.add(p)
+        fila += filhos.get(p, [])
+    vistos.discard(os.getpid())
+    return vistos
+
+
+def _matar(pids):
+    for sig in (signal.SIGCONT, signal.SIGTERM):
+        for p in pids:
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+    for _ in range(15):
+        if not any(os.path.exists(f"/proc/{p}") for p in pids):
+            return
+        time.sleep(0.2)
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _jogo_steam(appid):
+    return [p for p, (_, c) in _processos().items() if f"AppId={appid} " in c + " " and "reaper" in c]
+
+
+WINE = re.compile(r"\.exe\b|wineserver|wine64|wine-preloader|/proton\b|pressure-vessel", re.I)
+
+
+def fechar_jogo(gid):
+    """13.51: Home → Fechar jogo. O jogo de PC não fica no grupo de processos do sky-run (a Steam abre o jogo
+    pelo cliente dela; o Heroic, pelo Wine dentro do Flatpak), então o SIGTERM do Home não chegava nele."""
+    procs = _processos()
+    if gid.startswith("pc-steam-"):
+        alvo = _arvore(_jogo_steam(gid[len("pc-steam-"):]), procs)
+    else:
+        alvo = set()
+    if not gid.startswith("pc-steam-") or not alvo:
+        # Epic/GOG (ou jogo da Steam sem reaper): tudo que é Wine/Proton e o que nasceu dele
+        alvo = _arvore([p for p, (_, c) in procs.items() if WINE.search(c) and "sky-pc" not in c], procs)
+    _matar(alvo)
+    if not gid.startswith("pc-steam-") and not rodando("legendary|gogdl"):
+        # nada baixando: fecha o Heroic inteiro (sobrava a janela dele por cima do SkyStation)
+        subprocess.run(["flatpak", "kill", HEROIC_ID], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-f", "sky-xpad"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return len(alvo)
 
 
 def jogar_epic(app):
@@ -1481,6 +1579,11 @@ def main():
         return saida({"ok": True, "mult": int(c.get("mult", 0) or 0), "lsfg": lsfg_instalado(), "dll": lossless_dll()})
     if cmd == "diag":
         return diag()
+    if cmd == "fechar" and len(a) == 2 and re.fullmatch(r"pc-(steam|epic|gog)-[A-Za-z0-9_-]+", a[1]):
+        n = fechar_jogo(a[1])
+        if a[1].startswith("pc-steam-"):
+            fechar_steam()
+        return saida({"ok": True, "fechados": n})
     if cmd == "estado":
         return saida({"ok": True, **bibliotecas(), "steamInstalada": flatpak_tem(STEAM_ID),
                       "heroicInstalado": flatpak_tem(HEROIC_ID), "t": int(time.time())})

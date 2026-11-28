@@ -111,6 +111,14 @@ code=$?
 rm -f "$RUN/game.pid"
 echo "=== saiu com código $code" >>"$LOG"
 
+# 13.51: jogo de PC fechado pelo Home. O jogo não fica no grupo de processos do sky-pc (a Steam e o Wine do
+# Heroic abrem por fora), então o SIGTERM do Home só derrubava o sky-pc e o jogo seguia por cima da tela.
+case "$ID" in pc-*)
+    if [ -f "$RUN/home_closed" ] && [ -x /opt/skystation/bin/sky-pc ]; then
+        echo "fechando o jogo de PC: $(timeout 40 /opt/skystation/bin/sky-pc fechar "$ID" 2>&1 | tail -1)" >>"$LOG"
+    fi ;;
+esac
+
 # 13.3: deu erro? Copia o log (e o do próprio emulador, quando ele grava um) para SKYROMS/diag, que dá
 # para ler no Windows ou mandar para diagnóstico sem precisar do terminal do console.
 # 13.7: também quando o jogo fecha sozinho em menos de 2 min com código 0 (o Vita3K volta para a home assim
