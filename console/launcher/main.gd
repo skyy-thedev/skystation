@@ -201,6 +201,13 @@ var inst_shown: float = 0.0        # para a barra andar suave
 var quit_at: float = -1.0
 
 var theme_key: String = "auto"
+# Design 2.0 (dez/2026): o estilo da tela inicial (estilos.gd). "ps3" é a XMB original, guardada como tema.
+const Estilos = preload("res://estilos.gd")
+const CORES := [["Padrão do estilo", ""], ["Ciano", "22d3ee"], ["Âmbar", "ffb020"], ["Lima", "c6f432"],
+	["Magenta", "ff4fd8"], ["Violeta", "8b5cf6"], ["Laranja", "ff7a1a"], ["Vermelho", "e8361f"], ["Branco", "f2f6ff"]]
+var estilo: String = Estilos.PADRAO
+var cor_key: String = ""         # cor de destaque escolhida ("" = a do estilo)
+var est = null
 var palette: Array = []
 var accent: Color = Color("4fd1ff")
 var sounds_on: bool = true
@@ -415,6 +422,11 @@ func _ready() -> void:
 	theme_key = _read_text(conf_dir + "/tema", "auto")
 	if not THEME_ORDER.has(theme_key):
 		theme_key = "auto"
+	estilo = _read_text(conf_dir + "/estilo", Estilos.PADRAO).strip_edges()
+	if not Estilos.LISTA.has(estilo):
+		estilo = Estilos.PADRAO
+	cor_key = _read_text(conf_dir + "/cor", "").strip_edges()
+	est = Estilos.new(self)
 	_apply_theme(true)
 	_apply_tv_scale()
 	_make_glow()
@@ -503,8 +515,11 @@ func _process(delta: float) -> void:
 	# As ondas andam devagar: recalculadas em quadros alternados (30 vezes por segundo), enquanto o menu
 	# segue a 60. Quadro sem recálculo reaproveita a imagem anterior da tela interna.
 	bg_quadro += 1
+	# Design 2.0: os estilos novos cobrem as ondas com o próprio fundo; elas só andam atrás das telas
+	# que ainda usam as ondas (Configurações, SkyNetwork) e na abertura
+	var ondas_vis := estilo == "ps3" or ui_alpha < 1.0 or (settings != null and settings.visible) or (hub != null and hub.visible)
 	var modo := SubViewport.UPDATE_ONCE if bg_quadro % 2 == 0 and store_t < 1.0 and fundo.is_empty() and not modo_leve \
-		else SubViewport.UPDATE_DISABLED   # com a SkyStore cobrindo a tela (ou papel de parede), as ondas param
+		and ondas_vis else SubViewport.UPDATE_DISABLED   # com a SkyStore cobrindo a tela (ou papel de parede), as ondas param
 	if modo != SubViewport.UPDATE_DISABLED or bg_vp.render_target_update_mode != modo:
 		bg_vp.render_target_update_mode = modo   # reatribuir o mesmo valor também pede um quadro novo
 
@@ -738,6 +753,8 @@ func _move(d: Vector2i) -> void:
 			panel_sel = wrapi(panel_sel + d.y, 0, panel_items.size())
 			_play("tick")
 		return
+	if Estilos.FILEIRA.has(estilo):
+		d = Vector2i(d.y, d.x)   # itens numa fileira: ◀ ▶ andam nos itens, ▲ ▼ trocam de categoria
 	if d.x != 0:
 		var n: int = clamp(cat + d.x, 0, cats.size() - 1)
 		if n != cat:
@@ -1558,6 +1575,7 @@ func _build_cats() -> void:
 	var c_apps := {"id": "apps", "title": "Apps", "icon": "apps", "items": []}
 	var c_power := {"id": "energia", "title": "Energia", "icon": "power", "items": []}
 	var c_recent := {"id": "recentes", "title": "Recentes", "icon": "clock", "items": []}
+	var c_temas := {"id": "temas", "title": "Temas", "icon": "palette", "items": _temas_itens()}
 	var c_shots := {"id": "capturas", "title": "Capturas", "icon": "camera", "items": []}
 
 	_net_load()
@@ -1597,8 +1615,7 @@ func _build_cats() -> void:
 		_act("Volume", "Ajuste com ◀ ▶", "slider:volume", "sound"),
 		_act("Saída de som", audio_out_txt, "audio_out", "speaker"),
 		_act("Brilho da tela", "Ajuste com ◀ ▶", "slider:brilho", "sun"),
-		_act("Tema de cores", _theme_name(), "theme", "palette"),
-		_act("Papel de parede", _fundo_txt(), "wallpaper", "palette"),
+		_act("Temas", "Estilo da interface, cor de destaque e papel de parede", "goto:temas", "palette"),
 		_act("Modo leve", "Ligado: sem animações nem sons, mais memória para os jogos" if modo_leve else "Desligado", "modo_leve", "gauge"),
 		_act("Música ambiente", "Ligada" if music_on else "Desligada", "music", "note"),
 		_act("Sons da interface", "Ligados" if sounds_on else "Desligados", "sounds", "note"),
@@ -1688,6 +1705,7 @@ func _build_cats() -> void:
 	cats.append(_build_net_cat())
 	if not c_shots["items"].is_empty():
 		cats.append(c_shots)
+	cats.append(c_temas)
 	cats.append(c_power)
 	if c_apps["items"].is_empty():
 		cats.erase(c_apps)   # antes de achar a categoria: apagar depois deslocava o índice das seguintes
@@ -1705,6 +1723,9 @@ func _build_cats() -> void:
 func _refresh_sys_items() -> void:
 	# Atualiza só os textos dinâmicos da categoria Sistema (sem perder a posição).
 	for c in cats:
+		if c["id"] == "temas":
+			c["items"] = _temas_itens()
+			continue
 		if c["id"] != "sistema":
 			continue
 		for it in c["items"]:
@@ -1790,6 +1811,16 @@ func _activate() -> void:
 	if action.begins_with("slider:"):
 		_open_slider(action.split(":")[1])
 		return
+	if action.begins_with("estilo:"):
+		_set_estilo(action.substr(7))
+		return
+	if action.begins_with("goto:"):
+		for i in cats.size():
+			if cats[i]["id"] == action.substr(5):
+				cat = i
+				item_smooth = float(_cur_item())
+				_save_state()
+		return
 	match action:
 		"trofeu_foto":
 			var img := Image.load_from_file(str(_cur().get("path", "")))
@@ -1798,7 +1829,7 @@ func _activate() -> void:
 				viewer_tex = ImageTexture.create_from_image(img)
 				viewer_open = true
 			return
-		"theme", "fps", "hwprofile", "sounds", "music", "boot_sound", "tv", "touchpad", "wake_pad", "modo_leve":
+		"theme", "fps", "hwprofile", "sounds", "music", "boot_sound", "tv", "touchpad", "wake_pad", "modo_leve", "estilo", "cor":
 			_abrir_seletor(action, false)
 			return
 		"wallpaper":
@@ -2278,7 +2309,11 @@ func _toggle_panel() -> void:
 			panel_items.append(["Ver captura", "play"])
 			panel_items.append(["Apagar captura", "delete_shot"])
 		panel_items.append(["Medição de desempenho: " + ["desligada", "só gravação", "com contador"][_bench_modo()], "fps"])
-		panel_items.append(["Tema: " + _theme_name(), "theme"])
+		panel_items.append(["Estilo: " + str(Estilos.NOMES[estilo]), "estilo"])
+		if estilo == "ps3":
+			panel_items.append(["Tema: " + _theme_name(), "theme"])
+		else:
+			panel_items.append(["Cor de destaque: " + _cor_txt(), "cor"])
 		panel_items.append(["Recarregar jogos", "reload"])
 		panel_items.append(["Configurações", "settings"])
 		panel_items.append(["Fechar", "close"])
@@ -2290,7 +2325,7 @@ func _toggle_panel() -> void:
 
 func _panel_choose() -> void:
 	var a: String = panel_items[panel_sel][1]
-	if a in ["ps2_speed", "fg", "fps", "theme"]:
+	if a in ["ps2_speed", "fg", "fps", "theme", "estilo", "cor"]:
 		_abrir_seletor(a, true)
 		return
 	panel_open = false
@@ -2394,6 +2429,24 @@ func _abrir_seletor(a: String, do_painel: bool) -> void:
 				theme_key = str(v)
 				_write_text(conf_dir + "/tema", theme_key)
 				_apply_theme(false)
+				_refresh_sys_items())
+		"estilo":
+			var o := []
+			for k in Estilos.LISTA:
+				o.append([str(Estilos.NOMES[k]) + ("  (padrão)" if k == Estilos.PADRAO else ""), k])
+			_picker_open("Estilo da interface", o, estilo, func(v): _set_estilo(str(v)))
+		"cor":
+			var o := []
+			for c in CORES:
+				o.append([str(c[0]), str(c[1])])
+			_picker_open("Cor de destaque", o, cor_key, func(v):
+				cor_key = str(v)
+				if cor_key == "":
+					DirAccess.remove_absolute(conf_dir + "/cor")
+				else:
+					_write_text(conf_dir + "/cor", cor_key)
+				_apply_theme(true)
+				_toast("Cor de destaque: " + _cor_txt(), 2.5, "palette")
 				_refresh_sys_items())
 		"hwprofile":
 			_picker_open("Perfil de desempenho", [["Automático", ""], ["Leve (bateria)", "leve"], ["Potente (na tomada)", "potente"]],
@@ -2561,6 +2614,37 @@ func _draw_picker(w: float, h: float) -> void:
 		_text(str(opts[i][0]), Vector2(x + 62, yy + 30), 19, Color(WHITE if on else MUTED, e), on)
 
 
+func _cor_txt() -> String:
+	for c in CORES:
+		if str(c[1]) == cor_key:
+			return str(c[0])
+	return "Personalizada"
+
+
+func _temas_itens() -> Array:
+	# Design 2.0: a aba Temas: um item por estilo (A aplica na hora), cor de destaque, papel de parede e,
+	# para o estilo clássico, as cores das ondas
+	var o: Array = []
+	for k in Estilos.LISTA:
+		var sub := ("Em uso  ·  " if k == estilo else "") + str(Estilos.DESCR[k])
+		var cor: Color = Estilos.DESTAQUE.get(k, Color("4fd1ff"))
+		o.append(_act("Estilo " + str(Estilos.NOMES[k]) + ("  ✓" if k == estilo else ""), sub, "estilo:" + k, "palette", cor))
+	o.append(_act("Cor de destaque", _cor_txt(), "cor", "palette"))
+	o.append(_act("Papel de parede", _fundo_txt(), "wallpaper", "palette"))
+	o.append(_act("Cores do estilo clássico", _theme_name(), "theme", "palette"))
+	return o
+
+
+func _set_estilo(k: String) -> void:
+	if not Estilos.LISTA.has(k):
+		return
+	estilo = k
+	_write_text(conf_dir + "/estilo", estilo)
+	_apply_theme(true)
+	_refresh_sys_items()
+	_toast("Estilo: " + str(Estilos.NOMES[k]), 2.5, "palette")
+
+
 func _theme_name() -> String:
 	if theme_key == "auto":
 		return "Automático (" + str(THEMES[_auto_theme()][0]) + ")"
@@ -2582,6 +2666,10 @@ func _apply_theme(instant: bool) -> void:
 	var key := _auto_theme() if theme_key == "auto" else theme_key
 	palette = THEMES[key]
 	accent = palette[4]
+	if estilo != "ps3":
+		accent = Estilos.DESTAQUE[estilo]
+	if cor_key != "":
+		accent = Color(cor_key)
 	bg_mat.set_shader_parameter("col_top", palette[1])
 	bg_mat.set_shader_parameter("col_bot", palette[2])
 	bg_mat.set_shader_parameter("wave_col", palette[3])
@@ -3748,11 +3836,14 @@ func _draw() -> void:
 		_draw_storage(w, h)
 	else:
 		if store_t < 1.0:   # com a loja cobrindo tudo, o menu nem é desenhado
-			_draw_game_art(w, h, a)
-			_draw_header(w, h, a)
-			_draw_xmb(w, h, a)
-			_draw_ficha(w, h, a)
-			_draw_footer(w, h, a)
+			if estilo == "ps3" or est == null:
+				_draw_game_art(w, h, a)
+				_draw_header(w, h, a)
+				_draw_xmb(w, h, a)
+				_draw_ficha(w, h, a)
+				_draw_footer(w, h, a)
+			else:
+				est.desenhar(estilo, w, h, a)
 			if panel_t > 0.0:
 				_draw_panel(w, h)
 			if slider_t > 0.0:
