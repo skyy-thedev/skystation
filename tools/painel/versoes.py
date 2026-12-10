@@ -19,7 +19,8 @@ V = [
  ("13.50", "27/11", "Monitor anota o nome do jogo", "Medição", "Funcionou", "Partidas de 27 e 28/11 já vêm com o nome (este painel usa)"),
  ("13.51", "28/11", "Home fecha o jogo de PC de verdade", "Jogos de PC", "Funcionou", "Log de 28/11 19:06: Hogwarts fechado pelo Home e o SkyStation voltou ao menu"),
  ("13.51", "28/11", "Modo leve estático e 3 fundos animados", "Menu", "Sem dados", "Menu ainda sem medição com o modo leve ligado"),
- ("13.52", "28/11", "Limitador térmico (turbo desliga a 90 °C) e MangoHud fora dos jogos de PC", "Calor", "A testar", "Feita a partir de GTA LCS 28/11 (101 °C e GPU presa em 200 MHz) e dos jogos de PC sem abrir"),
+ ("13.52", "28/11", "Limitador térmico (turbo desliga a 90 °C) e MangoHud fora dos jogos de PC", "Calor", "Piorou", "Forza 4 em 08/12: turbo desligado 65% do tempo (CPU ~2,0 GHz), 36 trocas em 20 min, 3–10 FPS no fim e trava do firmware mesmo assim. Trocado na 13.53"),
+ ("13.53", "10/12", "Limite térmico suave (teto de frequência em passos de 100 MHz) e turbo moderado no PC", "Calor", "A testar", "Feita a partir do Forza 4 de 08/12"),
 ]
 rows = [dict(zip(("versao", "data", "mudanca", "area", "resultado", "evidencia"), v)) for v in V]
 meta = [{"label": "versoes.py", "value": open(__file__).read(), "type": "code", "lang": "python"},

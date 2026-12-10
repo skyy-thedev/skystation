@@ -59,7 +59,8 @@ CAB = (["hora", "estado", "fps_menu", "ms_pior_menu", "cpu_pct", "cpu_mhz", "cpu
         "jogo_le_kb", "jogo_grava_kb"]
        + [f"cpu_{g}" for g in list(GRUPOS) + ["jogo"]] + [f"mb_{g}" for g in list(GRUPOS) + ["jogo"]]
        + ["jogo_id", "jogo_nome"]    # 13.50: qual jogo era (antes dava para adivinhar só pelo horário)
-       + ["turbo"])                  # 13.52: 1/0 = turbo do CPU ligado (o limitador térmico desliga a 90 °C)
+       + ["turbo"]                   # 13.52: 1/0 = turbo do CPU ligado
+       + ["teto_mhz"])               # 13.53: teto de frequência do limite térmico suave (vazio fora do jogo)
 TICKS = os.sysconf("SC_CLK_TCK")
 PAGINA = os.sysconf("SC_PAGE_SIZE")
 EU = str(os.getpid())
@@ -286,6 +287,7 @@ class Medidor:
             linha["jogo_id"] = ler(os.path.join(RUN, "game.id")) if estado() != "menu" else ""
             linha["jogo_nome"] = ler(os.path.join(RUN, "game.title")) if estado() != "menu" else ""
             linha["turbo"] = ler("/sys/devices/system/cpu/cpufreq/boost") or ler("/sys/devices/system/cpu/cpufreq/policy0/boost")
+            linha["teto_mhz"] = ler("/run/skystation-teto")
         return linha
 
 
