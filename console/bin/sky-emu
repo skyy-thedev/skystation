@@ -350,7 +350,42 @@ ps3)
     grep -q -- '--user-id' "$RPAJUDA" && RPARGS+=(--user-id "$USR")
     grep -q -- '--no-gui' "$RPAJUDA" || [ "$(wc -l <"$RPAJUDA")" -lt 3 ] || RPARGS=()   # --help falhou: arrisca o padrão
     [ "$(wc -l <"$RPAJUDA")" -lt 3 ] && RPARGS=(--no-gui --fullscreen --input-config SkyStation --user-id "$USR")
-    exec /opt/rpcs3/AppRun "${RPARGS[@]}" "$ROM"
+    # 13.55: o RPCS3 da atualização semanal passou a recusar o .iso que abria antes (10/12, God of War III:
+    # "Invalid or unsupported file format" / "Booting ... with cli argument failed: Invalid file or folder") e
+    # ficava parado na janela de log. Agora o sky-emu vigia o log nos primeiros 90 s: se o boot falhar num .iso,
+    # fecha o RPCS3, pede para voltar à versão que funcionava (cópia verificada ou anterior, e a semanal não
+    # traz esta de volta) e avisa o jogador para abrir de novo.
+    RPLOG="${XDG_CACHE_HOME:-$HOME/.cache}/rpcs3/RPCS3.log"
+    INI=$(date +%s)
+    /opt/rpcs3/AppRun "${RPARGS[@]}" "$ROM" &
+    RPID=$!
+    trap 'kill "$RPID" 2>/dev/null' TERM INT HUP
+    FALHOU=""
+    for _ in $(seq 1 90); do
+        kill -0 "$RPID" 2>/dev/null || break
+        if [ -f "$RPLOG" ] && [ "$(stat -c %Y "$RPLOG" 2>/dev/null || echo 0)" -ge "$INI" ] && \
+           grep -E "Invalid or unsupported file format|with cli argument failed|Corrupt ISO file" "$RPLOG" 2>/dev/null \
+               | grep -qF "$(basename "$ROM")"; then
+            FALHOU=1; break
+        fi
+        sleep 1
+    done
+    if [ -n "$FALHOU" ]; then
+        kill "$RPID" 2>/dev/null; sleep 2; kill -9 "$RPID" 2>/dev/null
+        RPV="$(cat /opt/rpcs3/.skystation-versao 2>/dev/null || echo nova)"
+        case "${ROM,,}" in
+        *.iso)
+            if [ -x /usr/local/bin/skystation-emuladores ] && \
+               /usr/local/bin/skystation-emuladores pedir recusar rpcs3 >/dev/null 2>&1; then
+                fail "PS3: o RPCS3 $RPV não abre este .iso (a versão de antes abria). Estou voltando o RPCS3 para a versão que funcionava: espere 1 minuto e abra o jogo de novo." 4
+            fi
+            fail "PS3: o RPCS3 $RPV não abre este .iso. Vá em SkyStore → Emuladores → RPCS3 → Restaurar cópia verificada." 4 ;;
+        *)
+            fail "PS3: o RPCS3 não conseguiu abrir o jogo (pasta sem PS3_GAME/USRDIR/EBOOT.BIN?). O motivo está em SKYROMS/diag." 4 ;;
+        esac
+    fi
+    wait "$RPID"
+    exit $?
     ;;
 # ---------------- Fase 13: programas separados (quando não há core do RetroArch) ----------------
 wiiu-solo)

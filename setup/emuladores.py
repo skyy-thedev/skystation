@@ -5,7 +5,9 @@
   skystation-emuladores pedir <ação> <id>   (jogador) pede uma tarefa ao serviço root; a SkyStore usa
   skystation-emuladores pedidos             (root, pelo systemd) faz as tarefas pedidas
   skystation-emuladores <ação> <id|todos>   (root) faz agora: instalar | atualizar | reinstalar | restaurar | voltar
-                                            (voltar = troca pela versão de antes da última atualização)
+                                            | recusar (voltar = troca pela versão de antes da última atualização;
+                                            recusar = 13.55: a versão instalada não abre jogo — anota e volta para a
+                                            cópia verificada ou a anterior, e a atualização semanal não a traz de volta)
   skystation-emuladores verificar <id>      (jogador, pelo sky-run) guarda a cópia verificada do emulador
 
 Fontes: só os sites oficiais (releases no GitHub de cada projeto, buildbot do libretro, repositório da NVIDIA,
@@ -37,7 +39,10 @@ LOG = "/var/log/skystation-instalar.log"
 CORES = "/opt/skystation/emu/cores"
 BUILDBOT = "https://buildbot.libretro.com/nightly/linux/x86_64/latest"
 AGENTE = "SkyStation/13.18 (+https://github.com/skyy-thedev/skystation)"
-ACOES = ("instalar", "atualizar", "reinstalar", "restaurar", "voltar")
+ACOES = ("instalar", "atualizar", "reinstalar", "restaurar", "voltar", "recusar")
+# 13.55: versões que não abriram jogo (ex.: RPCS3 que recusou o .iso do God of War III em 10/12). A atualização
+# semanal pula essas versões; Reinstalar (forçar) ainda instala, se a pessoa quiser testar de novo.
+RECUSADAS = os.path.join(VAR, "recusadas.json")
 SEMANA = 7 * 86400
 
 # tipo: emulador | app.  jeito: appimage (release no GitHub) | xenia | nucleos | manual | pacman | flatpak
@@ -447,6 +452,8 @@ def fazer_appimage(e, t, forcar):
     tem = versao_instalada(e)
     if tem == versao and not forcar:
         return t.fim(True, f"{e['nome']} já está na versão mais nova ({versao})")
+    if versao in ler_json(RECUSADAS, {}).get(e["id"], []) and not forcar:
+        return t.fim(True, f"{e['nome']} {versao} não abriu jogos aqui: fica na {tem} (Reinstalar força a nova)")
     tmp = tempfile.mkdtemp(prefix=f"skystation-{e['id']}.", dir="/var/tmp")
     try:
         pacote = os.path.join(tmp, "pacote")
@@ -492,6 +499,8 @@ def fazer_xenia(e, t, forcar):
     tem = versao_instalada(e)
     if tem == versao and not forcar:
         return t.fim(True, f"{e['nome']} já está na versão mais nova ({versao})")
+    if versao in ler_json(RECUSADAS, {}).get(e["id"], []) and not forcar:
+        return t.fim(True, f"{e['nome']} {versao} não abriu jogos aqui: fica na {tem} (Reinstalar força a nova)")
     tmp = tempfile.mkdtemp(prefix=f"skystation-{e['id']}.", dir="/var/tmp")
     try:
         pacote = os.path.join(tmp, os.path.basename(url))
@@ -731,6 +740,23 @@ def voltar(e, t):
     return t.fim(True, f"{e['nome']} voltou para a versão {versao_instalada(e)}")
 
 
+def recusar(e, t):
+    """13.55: a versão instalada não abre jogo. Anota a versão (a semanal pula) e volta para a que funcionava."""
+    tem = versao_instalada(e)
+    if tem and tem != "?":
+        rec = ler_json(RECUSADAS, {})
+        if tem not in rec.setdefault(e["id"], []):
+            rec[e["id"]].append(tem)
+            gravar_json(RECUSADAS, rec)
+        anota(f"{e['id']} {tem} recusada (não abriu jogo)")
+    v = ler_json(registro_verificados(), {}).get(e["id"], {})
+    if v.get("arquivo") and os.path.exists(v["arquivo"]) and v.get("versao") != tem:
+        return restaurar(e, t)
+    if os.path.isdir(e["pasta"] + ".anterior"):
+        return voltar(e, t)
+    return t.fim(False, f"{e['nome']} {tem} não abre o jogo e não há outra versão guardada para voltar")
+
+
 def fazer(acao, alvo, semanal=False):
     if os.geteuid() != 0:
         raise SystemExit("Rode com sudo (ou peça pela SkyStore).")
@@ -754,6 +780,8 @@ def fazer(acao, alvo, semanal=False):
         return restaurar(e, t)
     if acao == "voltar":
         return voltar(e, t)
+    if acao == "recusar":
+        return recusar(e, t)
     if e["jeito"] == "manual":
         return t.fim(False, "O Switch não é baixado pelo SkyStation: baixe o Eden ou o Citron no site oficial, "
                             "ponha em SKYROMS/emuladores e rode a Fase 13. Para voltar uma versão que funcionava, "
