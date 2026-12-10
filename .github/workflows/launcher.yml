@@ -32,9 +32,9 @@ jobs:
           if ./godot --headless --path /tmp/ctl --check-only --script res://quebrado.gd; then
             echo "o Godot aceitou um script quebrado"; exit 1
           fi
-      - name: Confere main.gd e settings.gd
+      - name: Confere main.gd, settings.gd e estilos.gd
         run: |
-          for f in main.gd settings.gd; do
+          for f in main.gd settings.gd estilos.gd; do
             echo "== $f"
             ./godot --headless --path console/launcher --check-only --script "res://$f" 2>&1 | tee "/tmp/$f.log"
             test "${PIPESTATUS[0]}" = 0
