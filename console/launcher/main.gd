@@ -50,7 +50,7 @@ const ROM_SYSTEMS := {
 	"ps4": {"badge": "PS4", "name": "PlayStation 4", "color": "#5b8cff", "icon": "disc4", "exts": []},
 	"switch": {"badge": "NX", "name": "Nintendo Switch", "color": "#ff5a5a", "icon": "cartNX", "exts": ["nsp", "xci"]},
 	"wiiu": {"badge": "Wii U", "name": "Nintendo Wii U", "color": "#3fb7e8", "icon": "discU", "exts": ["wua", "wud", "wux", "rpx"]},
-	"vita": {"badge": "Vita", "name": "PS Vita", "color": "#4f7cff", "icon": "cartV", "exts": ["vpk", "zip"]},
+	"vita": {"badge": "Vita", "name": "PS Vita", "color": "#4f7cff", "icon": "vita", "exts": ["vpk", "zip"]},
 	"xbox": {"badge": "Xbox", "name": "Xbox", "color": "#6ccf3f", "icon": "discXB", "exts": ["iso", "xiso"]},
 	"dc": {"badge": "DC", "name": "Dreamcast", "color": "#ff8a3d", "icon": "discD", "exts": ["chd", "gdi", "cdi", "cue"]},
 	"saturn": {"badge": "SAT", "name": "Sega Saturn", "color": "#a0a8ff", "icon": "discS", "exts": ["chd", "cue", "ccd", "m3u"]},
@@ -718,6 +718,12 @@ func _handle_input(delta: float) -> void:
 			picker = {}
 			_play("back")
 			return
+	# 11/dez: L1/R1 (LB/RB, Q/E no teclado) trocam de categoria em todos os estilos
+	if picker.is_empty() and not panel_open:
+		if Input.is_action_just_pressed("sky_l1"):
+			_trocar_cat(-1)
+		elif Input.is_action_just_pressed("sky_r1"):
+			_trocar_cat(1)
 	var d := _nav_dir()
 	if d != hold_dir:
 		hold_dir = d
@@ -754,7 +760,16 @@ func _move(d: Vector2i) -> void:
 			_play("tick")
 		return
 	if Estilos.FILEIRA.has(estilo):
-		d = Vector2i(d.y, d.x)   # itens numa fileira: ◀ ▶ andam nos itens, ▲ ▼ trocam de categoria
+		# 11/dez: itens numa fileira: ◀ ▶ andam nos itens; a categoria troca com L1/R1 (_trocar_cat)
+		if estilo == "mosaico" and painel_sel >= 0:
+			_painel_mover(d)
+			return
+		if d.x == 0:
+			return
+		if estilo == "mosaico" and d.x > 0 and _cur_item() >= cats[cat]["items"].size() - 1:
+			_painel_mover(Vector2i(1, 0))   # ▶ depois da última capa: entra no painel da direita
+			return
+		d = Vector2i(0, d.x)
 	if d.x != 0:
 		var n: int = clamp(cat + d.x, 0, cats.size() - 1)
 		if n != cat:
@@ -771,6 +786,79 @@ func _move(d: Vector2i) -> void:
 			_save_state()
 
 
+func _ombro_nomes() -> Array:
+	# nomes dos botões que trocam de categoria, conforme o controle ligado
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return ["Q", "E"]
+	var n := Input.get_joy_name(pads[0]).to_lower()
+	if n.contains("xbox") or n.contains("x-box") or n.contains("xinput"):
+		return ["LB", "RB"]
+	return ["L1", "R1"]
+
+
+func _trocar_cat(dir: int) -> void:
+	# L1/R1: categoria anterior/seguinte. No Mosaico, R1 depois da última categoria entra no painel da
+	# direita (Continuar, SkyNetwork, Sistema) e L1 sai dele.
+	if cats.is_empty():
+		return
+	if estilo == "mosaico":
+		if painel_sel >= 0:
+			if dir < 0:
+				painel_sel = -1
+				_play("swoosh")
+			else:
+				_play("back")
+			return
+		if dir > 0 and cat >= cats.size() - 1:
+			_painel_mover(Vector2i(1, 0))
+			return
+	var n: int = clamp(cat + dir, 0, cats.size() - 1)
+	if n == cat:
+		_play("back")
+		return
+	cat = n
+	item_smooth = float(_cur_item())
+	_play("swoosh")
+	_save_state()
+
+
+# 11/dez: painel da direita do Mosaico. painel_sel = -1: foco na biblioteca; 0+: entrada do painel.
+var painel_sel: int = -1
+
+
+func _painel_itens() -> Array:
+	# o que dá para escolher no painel, na ordem de cima para baixo: [bloco, item]
+	var out: Array = []
+	for c in cats:
+		if str(c.get("id", "")) == "recentes" and not c["items"].is_empty():
+			out.append(["continuar", c["items"][0]])
+	for c in cats:
+		if str(c.get("id", "")) == "skynetwork":
+			for ni in c["items"].slice(0, 3):
+				out.append(["net", ni])
+	out.append(["sistema", _act("Sistema", "Configurações, Wi-Fi, Bluetooth, usuários e mais", "goto:sistema", "gear")])
+	return out
+
+
+func _painel_mover(d: Vector2i) -> void:
+	var p := _painel_itens()
+	if painel_sel < 0:
+		if d.x > 0:
+			painel_sel = 0
+			_play("swoosh")
+		return
+	if d.x < 0:
+		painel_sel = -1
+		_play("swoosh")
+		return
+	if d.y != 0:
+		var n: int = clamp(painel_sel + d.y, 0, p.size() - 1)
+		if n != painel_sel:
+			painel_sel = n
+			_play("tick")
+
+
 func _cur_item() -> int:
 	if cats.is_empty():
 		return 0
@@ -781,6 +869,13 @@ func _cur_item() -> int:
 func _cur() -> Dictionary:
 	if cats.is_empty():
 		return {}
+	if painel_sel >= 0:
+		if estilo != "mosaico" or panel_open:
+			painel_sel = -1
+		else:
+			var p := _painel_itens()
+			painel_sel = mini(painel_sel, p.size() - 1)
+			return p[painel_sel][1]
 	var items: Array = cats[cat]["items"]
 	if items.is_empty():
 		return {}
@@ -1423,7 +1518,7 @@ func _net_load() -> bool:
 func _build_net_cat() -> Dictionary:
 	# Fase 10.7: a categoria SkyNetwork (antes "Amigos") concentra a rede: conta, amigos e opções,
 	# como a PSN no PS3/PS4. As telas de conta e opções ficam no painel da SkyNetwork (settings, seção 4).
-	var c_net := {"id": "skynetwork", "title": "SkyNetwork", "icon": "friends", "items": []}
+	var c_net := {"id": "skynetwork", "title": "SkyNetwork", "icon": "skynet", "items": []}
 	if not net.get("na_rede", false):
 		c_net["items"].append(_act("Entrar na SkyNetwork", "Digite o código de convite: amigos, mensagens, troféus e saves na nuvem", "net:net_entrar", "wifi"))
 		c_net["items"].append(_act("Já tenho um ID SkyNetwork", "Primeiro entre na rede com o convite; depois use o seu ID e a senha", "settings:4", "search"))
@@ -1559,10 +1654,10 @@ func _act(title: String, sub: String, action: String, glyph: String, color: Colo
 func _build_cats() -> void:
 	var c_sys := {"id": "sistema", "title": "Sistema", "icon": "gear", "items": []}
 	var c_games := {"id": "jogos", "title": "Jogos", "icon": "pad", "items": []}
-	var c_ps1 := {"id": "ps1", "title": "PS1", "icon": "disc1", "items": []}
-	var c_ps2 := {"id": "ps2", "title": "PS2", "icon": "disc2", "items": []}
-	var c_ps3 := {"id": "ps3", "title": "PS3", "icon": "disc3", "items": []}
-	var c_psp := {"id": "psp", "title": "PSP", "icon": "discP", "items": []}
+	var c_ps1 := {"id": "ps1", "title": "PS1", "icon": "ps1", "items": []}
+	var c_ps2 := {"id": "ps2", "title": "PS2", "icon": "ps2", "items": []}
+	var c_ps3 := {"id": "ps3", "title": "PS3", "icon": "ps3", "items": []}
+	var c_psp := {"id": "psp", "title": "PSP", "icon": "psp", "items": []}
 	var c_snes := {"id": "snes", "title": "SNES", "icon": "cartS", "items": []}
 	var c_n64 := {"id": "n64", "title": "N64", "icon": "cart64", "items": []}
 	var by_sys := {"ps1": c_ps1, "ps2": c_ps2, "snes": c_snes, "n64": c_n64, "psp": c_psp, "ps3": c_ps3}
@@ -1571,7 +1666,7 @@ func _build_cats() -> void:
 		var ce := {"id": sid, "title": ROM_SYSTEMS[sid]["badge"], "icon": ROM_SYSTEMS[sid]["icon"], "items": []}
 		by_sys[sid] = ce
 		c_extra.append(ce)
-	var c_pc := {"id": "pc", "title": "PC", "icon": "monitor", "items": []}
+	var c_pc := {"id": "pc", "title": "PC", "icon": "pc", "items": []}
 	var c_apps := {"id": "apps", "title": "Apps", "icon": "apps", "items": []}
 	var c_power := {"id": "energia", "title": "Energia", "icon": "power", "items": []}
 	var c_recent := {"id": "recentes", "title": "Recentes", "icon": "clock", "items": []}
@@ -1611,7 +1706,7 @@ func _build_cats() -> void:
 		_act("Usuários", "Criar, renomear, trocar o ícone, excluir e entrar automaticamente ao ligar", "settings:5", "friends"),
 		_act("Wi-Fi", "Redes sem fio", "settings:0", "wifi"),
 		_act("Bluetooth", "Parear controles e fones", "settings:1", "bt"),
-		_act("SkyNetwork", "Amigos, mensagens e saves na nuvem", "settings:4", "wifi"),
+		_act("SkyNetwork", "Amigos, mensagens e saves na nuvem", "settings:4", "skynet"),
 		_act("Volume", "Ajuste com ◀ ▶", "slider:volume", "sound"),
 		_act("Saída de som", audio_out_txt, "audio_out", "speaker"),
 		_act("Brilho da tela", "Ajuste com ◀ ▶", "slider:brilho", "sun"),
@@ -1815,6 +1910,7 @@ func _activate() -> void:
 		_set_estilo(action.substr(7))
 		return
 	if action.begins_with("goto:"):
+		painel_sel = -1
 		for i in cats.size():
 			if cats[i]["id"] == action.substr(5):
 				cat = i
@@ -2433,7 +2529,7 @@ func _abrir_seletor(a: String, do_painel: bool) -> void:
 		"estilo":
 			var o := []
 			for k in Estilos.LISTA:
-				o.append([str(Estilos.NOMES[k]) + ("  (padrão)" if k == Estilos.PADRAO else ""), k])
+				o.append([str(Estilos.NOMES[k]) + ("  (recomendado)" if k == Estilos.PADRAO else ""), k])
 			_picker_open("Estilo da interface", o, estilo, func(v): _set_estilo(str(v)))
 		"cor":
 			var o := []
@@ -2626,7 +2722,7 @@ func _temas_itens() -> Array:
 	# para o estilo clássico, as cores das ondas
 	var o: Array = []
 	for k in Estilos.LISTA:
-		var sub := ("Em uso  ·  " if k == estilo else "") + str(Estilos.DESCR[k])
+		var sub := ("Em uso  ·  " if k == estilo else "") + ("Recomendado  ·  " if k == Estilos.PADRAO else "") + str(Estilos.DESCR[k])
 		var cor: Color = Estilos.DESTAQUE.get(k, Color("4fd1ff"))
 		o.append(_act("Estilo " + str(Estilos.NOMES[k]) + ("  ✓" if k == estilo else ""), sub, "estilo:" + k, "palette", cor))
 	o.append(_act("Cor de destaque", _cor_txt(), "cor", "palette"))
@@ -2639,6 +2735,7 @@ func _set_estilo(k: String) -> void:
 	if not Estilos.LISTA.has(k):
 		return
 	estilo = k
+	painel_sel = -1
 	_write_text(conf_dir + "/estilo", estilo)
 	_apply_theme(true)
 	_refresh_sys_items()
@@ -4469,7 +4566,7 @@ func _build_store_cat() -> Dictionary:
 	var itens: Array = loja.get("itens", [])
 	if itens.is_empty() and not net.get("na_rede", false):
 		return {}
-	var c := {"id": "skystore", "title": "SkyStore", "icon": "download", "items": []}
+	var c := {"id": "skystore", "title": "SkyStore", "icon": "store", "items": []}
 	c["items"].append(_act("Abrir a SkyStore", "Jogos, apps e emuladores  ·  L1/R1 trocam as seções", "loja_vitrine",
 		"download", Color(accent)))
 	if itens.is_empty():
@@ -5628,8 +5725,88 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 			_rrect(Rect2(c.x - s * 0.1, c.y - s * 0.34, s * 0.2, s * 0.08), col, int(s * 0.03))
 			draw_line(c + Vector2(-s * 0.08, -s * 0.06), c + Vector2(-s * 0.08, s * 0.2), col, lw, true)
 			draw_line(c + Vector2(s * 0.08, -s * 0.06), c + Vector2(s * 0.08, s * 0.2), col, lw, true)
+		"store":
+			# SkyStore: sacola com uma estrela de quatro pontas (o "céu" da marca)
+			draw_arc(c + Vector2(0, -s * 0.16), s * 0.15, PI, TAU, 20, col, lw, true)
+			var bag := PackedVector2Array([c + Vector2(-s * 0.34, -s * 0.16), c + Vector2(s * 0.34, -s * 0.16),
+				c + Vector2(s * 0.40, s * 0.38), c + Vector2(-s * 0.40, s * 0.38), c + Vector2(-s * 0.34, -s * 0.16)])
+			draw_polyline(bag, col, lw, true)
+			_estrela(c + Vector2(0, s * 0.11), s * 0.19, col)
+		"skynet":
+			# SkyNetwork: órbita com três pontos ligados ao centro
+			draw_arc(c, s * 0.38, 0, TAU, 48, Color(col, col.a * 0.5), lw * 0.8, true)
+			for k in 3:
+				var ang := -PI / 2.0 + k * TAU / 3.0
+				var p := c + Vector2(cos(ang), sin(ang)) * s * 0.38
+				draw_line(c, p, col, lw * 0.9, true)
+				draw_circle(p, s * 0.09, col, true, -1.0, true)
+			draw_circle(c, s * 0.12, col, true, -1.0, true)
+		"pc":
+			# Jogos de PC: monitor com o gabinete ao lado
+			_rrect(Rect2(c.x - s * 0.44, c.y - s * 0.30, s * 0.58, s * 0.42), Color(0, 0, 0, 0), int(s * 0.05), col, int(lw))
+			draw_line(c + Vector2(-s * 0.15, s * 0.12), c + Vector2(-s * 0.15, s * 0.26), col, lw, true)
+			draw_line(c + Vector2(-s * 0.30, s * 0.28), c + Vector2(s * 0.0, s * 0.28), col, lw, true)
+			_rrect(Rect2(c.x + s * 0.20, c.y - s * 0.36, s * 0.24, s * 0.66), Color(0, 0, 0, 0), int(s * 0.04), col, int(lw))
+			draw_circle(c + Vector2(s * 0.32, -s * 0.22), s * 0.04, col, true, -1.0, true)
+			draw_line(c + Vector2(s * 0.26, s * 0.16), c + Vector2(s * 0.38, s * 0.16), col, lw * 0.7, true)
+		"ps1", "ps2", "ps3", "psp", "vita":
+			_selo(kind, c, s, col)
 		_:
 			draw_circle(c, s * 0.3, col, false, lw, true)
+
+
+func _estrela(c: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for k in 8:
+		var ang := -PI / 2.0 + k * PI / 4.0
+		pts.append(c + Vector2(cos(ang), sin(ang)) * (r if k % 2 == 0 else r * 0.32))
+	draw_colored_polygon(pts, col)
+
+
+# 11/dez: selos próprios dos consoles PlayStation (não copiam o logo oficial): moldura arredondada
+# com "PS" pequeno e a geração em destaque. PSP e Vita têm a moldura de portátil (pílula com os analógicos).
+const SELOS := {"ps1": ["PS", "1"], "ps2": ["PS", "2"], "ps3": ["PS", "3"], "psp": ["", "PSP"], "vita": ["PS", "VITA"]}
+
+
+func _selo_medidas(kind: String, s: float) -> Array:
+	# [largura, altura, tamanho do "PS", tamanho da geração, largura do texto]
+	var par: Array = SELOS.get(kind, ["PS", "?"])
+	var hh := s * 0.56
+	var f1 := int(maxf(7.0, s * 0.25))
+	var f2 := int(maxf(9.0, s * (0.30 if str(par[1]).length() > 2 else 0.40)))
+	var tw: float = font.get_string_size(str(par[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, f1).x + (s * 0.03 if str(par[0]) != "" else 0.0) \
+		+ font_bold.get_string_size(str(par[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, f2).x
+	var portatil := kind == "psp" or kind == "vita"
+	var ww := tw + s * (0.82 if portatil else 0.32)
+	return [ww, hh, f1, f2, tw]
+
+
+func _selo_largura(kind: String, s: float) -> float:
+	return float(_selo_medidas(kind, s)[0])
+
+
+func _selo(kind: String, c: Vector2, s: float, col: Color) -> void:
+	var md := _selo_medidas(kind, s)
+	var ww: float = md[0]
+	var hh: float = md[1]
+	var lw: float = maxf(1.5, s * 0.045)
+	var portatil := kind == "psp" or kind == "vita"
+	var r := Rect2(c.x - ww / 2.0, c.y - hh / 2.0, ww, hh)
+	# PS1 de cantos quase retos (caixa cinza dos anos 90); os outros, mais arredondados
+	_rrect(r, Color(0, 0, 0, 0), int(hh * (0.5 if portatil else (0.08 if kind == "ps1" else 0.22))), col, int(round(lw)))
+	if portatil:   # os dois analógicos nas pontas
+		draw_circle(Vector2(r.position.x + hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
+		draw_circle(Vector2(r.end.x - hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
+	elif kind == "ps2":   # duas linhas finas embaixo, como a pilha de um console de pé
+		draw_line(Vector2(r.position.x + hh * 0.3, r.end.y - hh * 0.16), Vector2(r.end.x - hh * 0.3, r.end.y - hh * 0.16), Color(col, col.a * 0.6), lw * 0.7)
+	elif kind == "ps3":   # um brilho diagonal no canto, de acabamento lustroso
+		draw_line(Vector2(r.end.x - hh * 0.42, r.position.y + hh * 0.18), Vector2(r.end.x - hh * 0.18, r.position.y + hh * 0.42), Color(col, col.a * 0.6), lw * 0.8, true)
+	var par: Array = SELOS.get(kind, ["PS", "?"])
+	var x: float = c.x - float(md[4]) / 2.0
+	var base := c.y + float(md[3]) * 0.36
+	_text(str(par[0]), Vector2(x, base), int(md[2]), Color(col, col.a * 0.75))
+	x += font.get_string_size(str(par[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(md[2])).x + (s * 0.03 if str(par[0]) != "" else 0.0)
+	_text(str(par[1]), Vector2(x, base), int(md[3]), col, true)
 
 
 # ---------------------------------------------------------------- 13.21: Quem vai jogar?

@@ -4,8 +4,9 @@ extends RefCounted
 ## ficha) continuam no main.gd; aqui fica só o desenho. "ps3" não passa por aqui: é a XMB original
 ## do main.gd, guardada como tema clássico.
 
-const LISTA := ["linha", "holo", "orbita", "mosaico", "nevoa", "terminal", "poster", "neon", "ps3"]
-const PADRAO := "linha"
+# 11/dez: Névoa é o padrão recomendado (vem primeiro e é a sugestão do assistente de primeiro acesso)
+const LISTA := ["nevoa", "linha", "holo", "orbita", "mosaico", "terminal", "poster", "neon", "ps3"]
+const PADRAO := "nevoa"
 const NOMES := {
 	"linha": "Linha", "holo": "Holo", "orbita": "Órbita", "mosaico": "Mosaico", "nevoa": "Névoa",
 	"terminal": "Terminal", "poster": "Pôster", "neon": "Neon", "ps3": "Clássico (PS3)",
@@ -26,7 +27,7 @@ const DESTAQUE := {
 	"linha": Color("ffb020"), "holo": Color("22d3ee"), "orbita": Color("22d3ee"), "mosaico": Color("c6f432"),
 	"nevoa": Color("0e7490"), "terminal": Color("4ade80"), "poster": Color("e8361f"), "neon": Color("ff4fd8"),
 }
-# estilos em que os itens ficam numa fileira: ◀ ▶ andam nos itens e ▲ ▼ trocam de categoria
+# estilos em que os itens ficam numa fileira: ◀ ▶ andam nos itens e L1/R1 trocam de categoria (11/dez)
 const FILEIRA := ["holo", "mosaico", "nevoa", "poster", "neon"]
 const DIAS := ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
 const MESES := ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
@@ -255,8 +256,16 @@ func _abas(x0: float, larg: float, fs: int, gap: float, maiusc: bool, bold: bool
 		var nome := str(cs[i].get("title", ""))
 		if maiusc:
 			nome = nome.to_upper()
+		var tipo := _aba_tipo(cs[i])
 		var wi := _tw(nome, fs, bold)
-		xs.append([i, acc, wi, nome])
+		match tipo:
+			"icone":
+				wi = fs * 1.5
+			"selo":
+				wi = m._selo_largura(str(cs[i].get("icon", "")), fs * 2.4)
+			"icone+texto":
+				wi += fs * 1.5
+		xs.append([i, acc, wi, nome, tipo, str(cs[i].get("icon", ""))])
 		acc += wi + gap
 	var total := acc - gap
 	var off := 0.0
@@ -272,8 +281,56 @@ func _abas(x0: float, larg: float, fs: int, gap: float, maiusc: bool, bold: bool
 		var x: float = x0 + e[1] - off
 		if x < x0 - 1.0 or x + e[2] > x0 + larg + 1.0:
 			continue
-		out.append([e[0], x, e[2], e[3]])
+		out.append([e[0], x, e[2], e[3], e[4], e[5]])
 	return out
+
+
+# 11/dez: ícones na barra de categorias. Energia vira só o ícone de energia; os consoles PlayStation
+# mostram o selo próprio no lugar do nome; SkyStore, SkyNetwork e PC ganham o ícone antes do nome.
+const ABA_ICONE := ["energia"]
+const ABA_SELO := ["ps1", "ps2", "ps3", "psp", "vita"]
+const ABA_ICONE_TEXTO := ["skystore", "skynetwork", "pc"]
+
+
+func _aba_tipo(c: Dictionary) -> String:
+	var id := str(c.get("id", ""))
+	if ABA_ICONE.has(id):
+		return "icone"
+	if ABA_SELO.has(id):
+		return "selo"
+	if ABA_ICONE_TEXTO.has(id):
+		return "icone+texto"
+	return "texto"
+
+
+func _aba(e: Array, pos: Vector2, fs: int, col: Color, bold: bool = false) -> void:
+	# desenha o conteúdo de uma aba de _abas(): pos é a linha de base do texto, como em _t()
+	var cy := pos.y - fs * 0.36
+	match str(e[4]):
+		"icone":
+			m._icon(str(e[5]), Vector2(pos.x + e[2] / 2.0, cy), fs * 1.45, col)
+		"selo":
+			m._icon(str(e[5]), Vector2(pos.x + e[2] / 2.0, cy), fs * 2.4, col)
+		"icone+texto":
+			m._icon(str(e[5]), Vector2(pos.x + fs * 0.6, cy), fs * 1.3, col)
+			_t(e[3], Vector2(pos.x + fs * 1.5, pos.y), fs, col, bold)
+		_:
+			_t(e[3], pos, fs, col, bold)
+
+
+func _ombros(abas: Array, cy: float, fs: int, fundo: Color, txt: Color, a: float, folga: float = 14.0) -> void:
+	# 11/dez: as teclas que trocam de categoria (L1/R1, LB/RB no Xbox, Q/E no teclado) nas pontas da barra
+	if abas.is_empty():
+		return
+	var nomes: Array = m._ombro_nomes()
+	var xl: float = abas[0][1] - folga
+	var xr: float = abas[-1][1] + abas[-1][2] + folga
+	for k in 2:
+		var rot: String = nomes[k]
+		var bw := maxf(fs * 2.2, _tw(rot, fs, true) + fs * 1.0)
+		var r := Rect2((xl - bw) if k == 0 else xr, cy - fs * 0.8, bw, fs * 1.6)
+		_r(r, Color(fundo, fundo.a * a), int(fs * 0.5))
+		_t(rot, Vector2(r.position.x, cy + fs * 0.36), fs, Color(txt, txt.a * a), true, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _janela(n: int, visiveis: int, antes: int) -> float:
@@ -348,7 +405,7 @@ func _linha(w: float, h: float, a: float) -> void:
 	var x_abas := 250.0
 	for e in _abas(x_abas, w - x_abas - qw - hw - 140, 13, 28, true):
 		var on: bool = e[0] == m.cat
-		_t(e[3], Vector2(e[1], 50), 13, Color(txt if on else mudo, a), on)
+		_aba(e, Vector2(e[1], 50), 13, Color(txt if on else mudo, a), on)
 		if on:
 			_r(Rect2(e[1], 60, e[2], 2), Color(acc, a))
 
@@ -454,13 +511,17 @@ func _holo(w: float, h: float, a: float) -> void:
 	var hw := _tw(hr, 14)
 	_t(hr, Vector2(chip.position.x - 20 - hw, 38), 14, Color(mudo, a))
 	var xa := 280.0
-	for e in _abas(xa, chip.position.x - hw - 60 - xa, 13, 30, true):
+	var abas_h := _abas(xa, chip.position.x - hw - 120 - xa, 13, 30, true)
+	_ombros(abas_h, 33, 11, Color(acc, 0.14), acc, a, 22)
+	for e in abas_h:
 		var on: bool = e[0] == m.cat
 		if on:
-			_t("[ " + e[3] + " ]", Vector2(e[1] - _tw("[ ", 13), 38), 13, Color(acc, a), true)
+			_t("[", Vector2(e[1] - _tw("[ ", 13), 38), 13, Color(acc, a), true)
+			_aba(e, Vector2(e[1], 38), 13, Color(acc, a), true)
+			_t("]", Vector2(e[1] + e[2] + _tw(" ", 13), 38), 13, Color(acc, a), true)
 			_r(Rect2(e[1] - _tw("[ ", 13), 50, e[2] + _tw("[  ]", 13), 2), Color(acc, a))
 		else:
-			_t(e[3], Vector2(e[1], 38), 13, Color(mudo, a))
+			_aba(e, Vector2(e[1], 38), 13, Color(mudo, a))
 
 	# ficha
 	if not it.is_empty():
@@ -624,7 +685,7 @@ func _orbita(w: float, h: float, a: float) -> void:
 			var on: bool = e[0] == m.cat
 			if on:
 				_r(Rect2(e[1] - 16, dy + 6, e[2] + 32, 36), Color(txt, a), 18)
-			_t(e[3], Vector2(e[1], dy + 29), 13, Color(bg if on else mudo, a), on)
+			_aba(e, Vector2(e[1], dy + 29), 13, Color(bg if on else mudo, a), on)
 	_t(dica, Vector2(w - 48 - _tw(dica, 12), h - 50), 12, Color(Color("8f92b5"), a))
 
 
@@ -671,11 +732,14 @@ func _mosaico(w: float, h: float, a: float) -> void:
 	_t(_quem().substr(0, 1).to_upper(), Vector2(av.position.x, 52), 16, Color(bg, a), true, 40, HORIZONTAL_ALIGNMENT_CENTER)
 	_t(hr, Vector2(av.position.x - 16 - _tw(hr, 14), 51), 14, Color(mudo, a))
 	var xa := 240.0
-	for e in _abas(xa, av.position.x - 100 - xa, 14, 34, false):
-		var on: bool = e[0] == m.cat
+	xa += 26.0
+	var abas_m := _abas(xa, av.position.x - 150 - xa, 14, 34, false)
+	for e in abas_m:
+		var on: bool = e[0] == m.cat and m.painel_sel < 0
 		if on:
 			_r(Rect2(e[1] - 16, 26, e[2] + 32, 40), Color(Color("1b1d22"), a), 10)
-		_t(e[3], Vector2(e[1], 51), 14, Color(txt if on else mudo, a), on)
+		_aba(e, Vector2(e[1], 51), 14, Color(txt if on else mudo, a), on)
+	_ombros(abas_m, 46, 12, Color(1, 1, 1, 0.08), mudo, a, 22)
 	# grade 4 x 3
 	var gx := 40.0
 	var gy := 88.0
@@ -688,6 +752,14 @@ func _mosaico(w: float, h: float, a: float) -> void:
 		return Rect2(gx + c0 * (cw + gap), gy + r0 * (rh + gap), cw * nc + gap * (nc - 1), rh * nr + gap * (nr - 1))
 	var inf := _info()
 	var it: Dictionary = inf["it"]
+	# 11/dez: foco no painel da direita (Continuar, SkyNetwork, Sistema): ◀ ou L1 voltam à biblioteca
+	var foco_b := ""
+	var foco_it: Dictionary = {}
+	if m.painel_sel >= 0:
+		var pi: Array = m._painel_itens()
+		if m.painel_sel < pi.size():
+			foco_b = str(pi[m.painel_sel][0])
+			foco_it = pi[m.painel_sel][1]
 	# destaque
 	var hero: Rect2 = cel.call(0, 0, 3, 2)
 	var cor := _cor_item(it) if not it.is_empty() else acc
@@ -713,10 +785,13 @@ func _mosaico(w: float, h: float, a: float) -> void:
 			_multi(res, Vector2(hero.position.x + 32, y + 15), larg, 15, 2, Color(Color("d0d4d9"), a))
 		y -= 12 + th
 		_multi(tit, Vector2(hero.position.x + 32, y + 42), larg, 46, 2, Color(txt, a), true)
-		_t(_fit("EM FOCO · " + str(inf["linha"]).to_upper(), 13, larg), Vector2(hero.position.x + 32, y - 10), 13, Color(acc, a), true)
+		var linha_f := str(inf["linha"]) if foco_b == "" or foco_b == "continuar" else ("SkyNetwork" if foco_b == "net" else "Sistema")
+		_t(_fit("EM FOCO · " + linha_f.to_upper(), 13, larg), Vector2(hero.position.x + 32, y - 10), 13, Color(acc, a), true)
 	# continuar (recentes)
 	var rc: Rect2 = cel.call(3, 0, 1, 1)
 	_r(rc, Color(bloco, a), 22)
+	if foco_b == "continuar":
+		_r(rc.grow(2), Color(0, 0, 0, 0), 22, Color(acc, a), 3)
 	_t("CONTINUAR", rc.position + Vector2(20, 30), 12, Color(mudo, a))
 	var rec := _cat_por_id("recentes")
 	if rec.is_empty() or rec["items"].is_empty():
@@ -737,6 +812,8 @@ func _mosaico(w: float, h: float, a: float) -> void:
 		for ni in net["items"].slice(0, 3):
 			if ny + 30 > nc.end.y:
 				break
+			if foco_b == "net" and ni == foco_it:
+				_r(Rect2(nc.position.x + 10, ny - 5, nc.size.x - 20, 40), Color(acc, 0.16 * a), 12, Color(acc, a), 2)
 			var ic := Rect2(nc.position.x + 20, ny, 30, 30)
 			_r(ic, Color(_cor_item(ni).darkened(0.3), a), 10)
 			if str(ni.get("glyph", "")) != "":
@@ -748,7 +825,9 @@ func _mosaico(w: float, h: float, a: float) -> void:
 	_r(kc, Color(acc, a), 22)
 	_t("CATEGORIA", kc.position + Vector2(20, 30), 12, Color(bg, a), true)
 	_multi(_cat_nome(), kc.position + Vector2(20, 62), kc.size.x - 40, 24, 2, Color(bg, a), true)
-	_t("▲▼ trocar  ·  %d itens" % _itens().size(), Vector2(kc.position.x + 20, kc.end.y - 20), 13, Color(bg, a))
+	_t("%d itens" % _itens().size(), Vector2(kc.position.x + 20, kc.end.y - 40), 13, Color(bg, a))
+	var on_n: Array = m._ombro_nomes()
+	_t("%s %s categorias  ·  ▶ painel" % on_n, Vector2(kc.position.x + 20, kc.end.y - 20), 13, Color(bg, a), true)
 	# biblioteca (fileira da categoria)
 	var lc: Rect2 = cel.call(1, 2, 2, 1)
 	_r(lc, Color(bloco, a), 22)
@@ -767,12 +846,16 @@ func _mosaico(w: float, h: float, a: float) -> void:
 		var r := Rect2(x, lc.position.y + 44, cwid, ch)
 		_capa(itens[j], r, a * (1.0 if j == cur else 0.7))
 		if j == cur:
-			_r(r.grow(3), Color(0, 0, 0, 0), 6, Color(acc, a), 3)
-			_sel_rect(r)
+			_r(r.grow(3), Color(0, 0, 0, 0), 6, Color(acc, a if foco_b == "" else 0.3 * a), 3)
+			if foco_b == "":
+				_sel_rect(r)
 	# sistema
 	var sc: Rect2 = cel.call(3, 2, 1, 1)
 	_r(sc, Color(bloco, a), 22)
+	if foco_b == "sistema":
+		_r(sc.grow(2), Color(0, 0, 0, 0), 22, Color(acc, a), 3)
 	_t("SISTEMA", sc.position + Vector2(20, 30), 12, Color(mudo, a))
+	m._icon("gear", sc.position + Vector2(sc.size.x - 30, 25), 18, Color(mudo, a))
 	var linhas := [["SKYROMS", "conectado" if m.skyroms_present else "ausente", m.skyroms_present],
 		["Temperatura", ("%d °C" % m.temp_c) if m.temp_c >= 0 else "—", false],
 		["Controles", str(m.pads), m.pads > 0]]
@@ -819,7 +902,7 @@ func _nevoa(w: float, h: float, a: float) -> void:
 	_t(_quem().substr(0, 1).to_upper(), av + Vector2(-20, 6), 15, Color(tinta, a), true, 40, HORIZONTAL_ALIGNMENT_CENTER)
 	var hr := _hora()
 	_t(hr, Vector2(av.x - 36 - _tw(hr, 14), 61), 14, Color(mudo, a))
-	var larg_nav := minf(w - 560, 720.0)
+	var larg_nav := minf(w - 660, 720.0)
 	var abas := _abas(0, larg_nav - 40, 14, 36, false)
 	if not abas.is_empty():
 		var fim: float = abas[-1][1] + abas[-1][2]
@@ -830,7 +913,9 @@ func _nevoa(w: float, h: float, a: float) -> void:
 			var ex: float = x0 + 20 + e[1]
 			if on:
 				_r(Rect2(ex - 16, 37, e[2] + 32, 38), Color(tinta, a), 19)
-			_t(e[3], Vector2(ex, 61), 14, Color(Color.WHITE if on else mudo, a), on)
+			_aba(e, Vector2(ex, 61), 14, Color(Color.WHITE if on else mudo, a), on)
+		var abas_n: Array = abas.map(func(e): return [e[0], x0 + 20 + e[1], e[2]])
+		_ombros(abas_n, 56, 12, Color(1, 1, 1, 0.75), tinta, a, 30)
 	# ficha
 	if not it.is_empty():
 		var larg := minf(560.0, w * 0.45)
@@ -985,14 +1070,18 @@ func _poster(w: float, h: float, a: float) -> void:
 	var dw := _tw(dir, 14, true) + 44
 	m.draw_rect(Rect2(top.end.x - dw, top.position.y, bw, top.size.y), linha_c)
 	_t(dir, Vector2(top.end.x - dw + 22, top.position.y + 35), 14, Color(tinta, a), true)
-	var xa := top.position.x + logo_w + 22
-	for e in _abas(xa, top.end.x - dw - xa - 22, 14, 44, true, true):
+	var xa := top.position.x + logo_w + 22 + 52
+	var abas_p := _abas(xa, top.end.x - dw - xa - 22 - 52, 14, 44, true, true)
+	_ombros(abas_p, top.get_center().y, 12, Color(tinta), papel, a, 34)
+	for e in abas_p:
 		var on: bool = e[0] == m.cat
 		var cx: float = e[1] - 22
 		if on:
 			_r(Rect2(cx, top.position.y, e[2] + 44, top.size.y), Color(amar, a))
 		m.draw_rect(Rect2(cx + e[2] + 44, top.position.y, bw, top.size.y), linha_c)
-		_t(e[3], Vector2(e[1], top.position.y + 35), 14, Color(tinta, a), true)
+		_aba(e, Vector2(e[1], top.position.y + 35), 14, Color(tinta, a), true)
+	if not abas_p.is_empty():
+		m.draw_rect(Rect2(abas_p[0][1] - 22 - bw, top.position.y, bw, top.size.y), linha_c)
 	# faixa do meio
 	var baixo_h := 190.0
 	var meio := Rect2(p, top.end.y, w - 2 * p, h - p - baixo_h - top.end.y)
@@ -1096,11 +1185,13 @@ func _neon(w: float, h: float, a: float) -> void:
 	var dir := "P1 · %s · %s" % [_quem().to_upper(), _hora()]
 	_t(dir, Vector2(w - 48 - _tw(dir, 14), 49), 14, Color(mudo, a))
 	var xa := 260.0
-	for e in _abas(xa, w - xa - _tw(dir, 14) - 100, 14, 26, true):
+	var abas_ne := _abas(xa, w - xa - _tw(dir, 14) - 160, 14, 26, true)
+	_ombros(abas_ne, 44, 11, Color(ciano, 0.16), ciano, a, 16)
+	for e in abas_ne:
 		var on: bool = e[0] == m.cat
 		if on:
-			_t(e[3], Vector2(e[1], 51), 14, Color(rosa, 0.45 * a), true)
-		_t(e[3], Vector2(e[1], 49), 14, Color(rosa if on else mudo, a), on)
+			_aba(e, Vector2(e[1], 51), 14, Color(rosa, 0.45 * a), true)
+		_aba(e, Vector2(e[1], 49), 14, Color(rosa if on else mudo, a), on)
 	# ficha centralizada
 	var inf := _info()
 	var it: Dictionary = inf["it"]

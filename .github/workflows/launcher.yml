@@ -45,6 +45,11 @@ jobs:
           cp console/tests/launcher/pipe.gd console/launcher/zz_pipe.gd
           timeout 60 ./godot --headless --path console/launcher --script res://zz_pipe.gd 2>&1 | tee /tmp/pipe.log
           grep -q "RESULTADO: tudo certo" /tmp/pipe.log
+      - name: Navegação dos estilos (L1/R1, fileira e painel do Mosaico)
+        run: |
+          cp console/tests/launcher/navegacao.gd console/launcher/zz_nav.gd
+          timeout 60 ./godot --headless --path console/launcher --script res://zz_nav.gd 2>&1 | tee /tmp/nav.log
+          grep -q "RESULTADO: tudo certo" /tmp/nav.log
       - name: Confere os jogos feitos no Godot (DEADZONE…)
         run: |
           for proj in console/games/*/project.godot; do
