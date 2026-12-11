@@ -138,6 +138,17 @@ func _ler_net() -> void:
 	net = d if typeof(d) == TYPE_DICTIONARY else {}
 
 
+# 11/dez: perfis com o nome padrão ("Jogador 2") mostram o ID da conta (@camis) no lugar do nome
+func _apelido(p) -> String:
+	if typeof(p) != TYPE_DICTIONARY:
+		return ""
+	var ap := _n(p.get("apelido"))
+	var us := _n(p.get("usuario"))
+	if us != "" and (ap == "" or (ap.begins_with("Jogador ") and ap.length() <= 10)):
+		return "@" + us
+	return ap
+
+
 func _n(v) -> String:
 	return "" if v == null else str(v)
 
@@ -155,7 +166,7 @@ func _amigos() -> Array:
 	lst.sort_custom(func(x, y):
 		var ox := int(ordem.get(_n(x.get("status")), 9))
 		var oy := int(ordem.get(_n(y.get("status")), 9))
-		return ox < oy if ox != oy else _n(x.get("apelido")).nocasecmp_to(_n(y.get("apelido"))) < 0)
+		return ox < oy if ox != oy else _apelido(x).nocasecmp_to(_apelido(y)) < 0)
 	return lst
 
 
@@ -735,7 +746,7 @@ func _entrada_post(passo: Vector2i) -> void:
 				if d.get("ok", false) and _n(post.get("id")) == id:
 					post["curtidas"] = int(d.get("curtidas", 0)))
 		"comentar":
-			_kb("Comentário para a captura de " + _n(post.get("autor", {}).get("apelido")), "comentario", 280)
+			_kb("Comentário para a captura de " + _apelido(post.get("autor", {})), "comentario", 280)
 		"apagar":
 			if confirmar != "apagar":
 				confirmar = "apagar"
@@ -780,7 +791,7 @@ func _entrada_conversa(passo: Vector2i) -> void:
 	_som("accept")
 	match str(c[bsel][1]):
 		"escrever":
-			_kb("Mensagem para " + _n(_amigo(alvo).get("apelido")), "msg", 280)
+			_kb("Mensagem para " + _apelido(_amigo(alvo)), "msg", 280)
 		"rapida":
 			_enviar(str(c[bsel][0]))
 		"convidar":
@@ -822,7 +833,7 @@ func _entrada_pedidos(passo: Vector2i) -> void:
 func _linhas_perfil() -> Array:
 	var eu := _eu()
 	var l: Array = [["Publicar uma captura", "publicar"], ["Minhas capturas, jogos e troféus", "meu"],
-		["Trocar ícone", "icone"], ["Nome que os amigos veem: " + _n(eu.get("apelido")), "apelido"],
+		["Trocar ícone", "icone"], ["Nome que os amigos veem: " + _apelido(eu), "apelido"],
 		["Sobre mim: " + (_n(conta.get("bio")) if _n(conta.get("bio")) != "" else "(vazio)"), "bio"],
 		["Aparecer como: " + ("Invisível" if eu.get("invisivel", false) else "Online"), "invisivel"]]
 	if _n(eu.get("usuario")) == "":
@@ -850,7 +861,7 @@ func _entrada_perfil(passo: Vector2i) -> void:
 			grade_open = not avatares.is_empty()
 		"apelido":
 			_kb("Nome que os amigos veem", "apelido", 24)
-			kb_texto = _n(_eu().get("apelido"))
+			kb_texto = _apelido(_eu())
 		"bio":
 			_kb("Sobre mim (até 140 letras)", "bio", 140)
 			kb_texto = _n(conta.get("bio"))
@@ -1072,7 +1083,7 @@ func _desenha_topo(w: float) -> void:
 	var sw := font_bold.get_string_size("Sky", HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
 	_tx("Network", Vector2(56 + sw, 64), 28, accent, true)
 	var eu := _eu()
-	var nome := _n(eu.get("apelido"))
+	var nome := _apelido(eu)
 	if nome == "":
 		return
 	var online: bool = net.get("online", false)
@@ -1155,12 +1166,12 @@ func _desenha_amigos(w: float, h: float) -> void:
 			continue
 		var a: Dictionary = lst[k]
 		var off := _n(a.get("status")) == "offline"
-		_avatar(c, 58, _n(a.get("avatar")), _n(a.get("apelido")), _n(a.get("cor")), _cor_status(a), off)
+		_avatar(c, 58, _n(a.get("avatar")), _apelido(a), _n(a.get("cor")), _cor_status(a), off)
 		var novas := _nao_lidas(_n(a.get("id")))
 		if novas > 0:
 			draw_circle(c + Vector2(-46, -46), 14, Color("e05260"))
 			_tx(str(novas), c + Vector2(-60, -40), 15, WHITE, true, 28, HORIZONTAL_ALIGNMENT_CENTER)
-		_tx(_n(a.get("apelido")), Vector2(r.position.x + 10, r.end.y - 62), 19, WHITE if not off else MUTED, true,
+		_tx(_apelido(a), Vector2(r.position.x + 10, r.end.y - 62), 19, WHITE if not off else MUTED, true,
 			r.size.x - 20, HORIZONTAL_ALIGNMENT_CENTER)
 		var sit := _situacao(a)
 		_tx(sit, Vector2(r.position.x + 10, r.end.y - 36), 14, accent if _n(a.get("status")) == "jogando" else MUTED,
@@ -1198,9 +1209,9 @@ func _desenha_conversas(w: float, h: float) -> void:
 		var a: Dictionary = it["a"]
 		var r := Rect2(w * 0.16, y0 + (k - primeira) * (rh + 12), w * 0.68, rh)
 		_desenha_linha(r, k == sel)
-		_avatar(Vector2(r.position.x + 52, r.get_center().y), 32, _n(a.get("avatar")), _n(a.get("apelido")),
+		_avatar(Vector2(r.position.x + 52, r.get_center().y), 32, _n(a.get("avatar")), _apelido(a),
 			_n(a.get("cor")), _cor_status(a), _n(a.get("status")) == "offline")
-		_tx(_n(a.get("apelido")), Vector2(r.position.x + 104, r.position.y + 38), 20, WHITE, true)
+		_tx(_apelido(a), Vector2(r.position.x + 104, r.position.y + 38), 20, WHITE, true)
 		var u: Dictionary = it["ultima"]
 		var prev := _n(u.get("texto")) if not u.is_empty() else "Toque para conversar"
 		if _n(u.get("tipo")) == "convite" or _n(u.get("tipo")) == "netplay":
@@ -1236,9 +1247,9 @@ func _desenha_pedidos(w: float, h: float) -> void:
 		match str(linha["tipo"]):
 			"recebido", "enviado":
 				var quem: Dictionary = linha["p"].get("de" if linha["tipo"] == "recebido" else "para", {})
-				_avatar(Vector2(r.position.x + 50, r.get_center().y), 30, _n(quem.get("avatar")), _n(quem.get("apelido")),
+				_avatar(Vector2(r.position.x + 50, r.get_center().y), 30, _n(quem.get("avatar")), _apelido(quem),
 					_n(quem.get("cor")))
-				_tx(_n(quem.get("apelido")), Vector2(r.position.x + 100, r.position.y + 38), 20, WHITE, true)
+				_tx(_apelido(quem), Vector2(r.position.x + 100, r.position.y + 38), 20, WHITE, true)
 				_tx("quer ser seu amigo" if linha["tipo"] == "recebido" else "pedido enviado: esperando a resposta",
 					Vector2(r.position.x + 100, r.position.y + 64), 15, MUTED)
 				var bts: Array = ["Aceitar", "Recusar"] if linha["tipo"] == "recebido" else ["Cancelar pedido"]
@@ -1265,8 +1276,8 @@ func _desenha_perfil(w: float, h: float) -> void:
 	var eu := _eu()
 	var c := Vector2(w * 0.27, h * 0.40)
 	var online: bool = net.get("online", false) and not eu.get("invisivel", false)
-	_avatar(c, 110, _n(eu.get("avatar")), _n(eu.get("apelido")), _n(eu.get("cor")), VERDE if online else DIM)
-	_tx(_n(eu.get("apelido")), Vector2(c.x - 220, c.y + 160), 30, WHITE, true, 440, HORIZONTAL_ALIGNMENT_CENTER)
+	_avatar(c, 110, _n(eu.get("avatar")), _apelido(eu), _n(eu.get("cor")), VERDE if online else DIM)
+	_tx(_apelido(eu), Vector2(c.x - 220, c.y + 160), 30, WHITE, true, 440, HORIZONTAL_ALIGNMENT_CENTER)
 	var sub := ("@" + _n(eu.get("usuario"))) if _n(eu.get("usuario")) != "" else "Sem ID SkyNetwork"
 	_tx(sub, Vector2(c.x - 220, c.y + 190), 18, accent if _n(eu.get("usuario")) != "" else MUTED, false, 440,
 		HORIZONTAL_ALIGNMENT_CENTER)
@@ -1302,8 +1313,8 @@ func _desenha_amigo(w: float, h: float) -> void:
 		return
 	var c := Vector2(150, 220)
 	var st := _cor_status(a) if not eu_mesmo else (VERDE if net.get("online", false) else DIM)
-	_avatar(c, 78, _n(a.get("avatar")), _n(a.get("apelido")), _n(a.get("cor")), st, _n(a.get("status")) == "offline")
-	_tx(_n(a.get("apelido")), Vector2(258, 196), 34, WHITE, true)
+	_avatar(c, 78, _n(a.get("avatar")), _apelido(a), _n(a.get("cor")), st, _n(a.get("status")) == "offline")
+	_tx(_apelido(a), Vector2(258, 196), 34, WHITE, true)
 	var u := _n(a.get("usuario"))
 	var linha := (("@" + u + "   ·   ") if u != "" else "") + (_situacao(a) if not eu_mesmo else "Você")
 	_tx(linha, Vector2(258, 228), 18, accent if _n(a.get("status")) == "jogando" else MUTED)
@@ -1462,17 +1473,17 @@ func _desenha_atividade(w: float, h: float) -> void:
 			"jogo", "trofeu":
 				var p: Dictionary = e["p"]
 				var autor: Dictionary = p.get("autor", {})
-				_avatar(Vector2(r.position.x + 48, r.get_center().y), 28, _n(autor.get("avatar")), _n(autor.get("apelido")),
+				_avatar(Vector2(r.position.x + 48, r.get_center().y), 28, _n(autor.get("avatar")), _apelido(autor),
 					_n(autor.get("cor")))
 				var txt := ""
 				var sub := ""
 				if e["tipo"] == "jogo":
-					txt = "%s jogou %s" % [_n(autor.get("apelido")), _n(p.get("titulo"))]
+					txt = "%s jogou %s" % [_apelido(autor), _n(p.get("titulo"))]
 					sub = _horas(int(p.get("segundos", 0))) + " no total  ·  " + _ha(_n(p.get("ultimaVez")))
 					if _n(p.get("sistema")) != "":
 						sub = _n(p.get("sistema")).to_upper() + "  ·  " + sub
 				else:
-					txt = "%s ganhou o troféu %s" % [_n(autor.get("apelido")), _n(p.get("nome"))]
+					txt = "%s ganhou o troféu %s" % [_apelido(autor), _n(p.get("nome"))]
 					sub = _n(p.get("tipo")) + "  ·  " + _ha(_n(p.get("ganhoEm")))
 					draw_circle(Vector2(r.end.x - 44, r.get_center().y), 16, CORES_TROFEU.get(_n(p.get("tipo")), DIM))
 				_tx(txt, Vector2(r.position.x + 94, r.position.y + 40), 19, WHITE, true, r.size.x - 170)
@@ -1480,9 +1491,9 @@ func _desenha_atividade(w: float, h: float) -> void:
 			"post":
 				var p: Dictionary = e["p"]
 				var autor: Dictionary = p.get("autor", {})
-				_avatar(Vector2(r.position.x + 44, r.position.y + 44), 26, _n(autor.get("avatar")), _n(autor.get("apelido")),
+				_avatar(Vector2(r.position.x + 44, r.position.y + 44), 26, _n(autor.get("avatar")), _apelido(autor),
 					_n(autor.get("cor")))
-				_tx(_n(autor.get("apelido")), Vector2(r.position.x + 84, r.position.y + 40), 19, WHITE, true)
+				_tx(_apelido(autor), Vector2(r.position.x + 84, r.position.y + 40), 19, WHITE, true)
 				var sub := "publicou uma captura" + ((" de " + _n(p.get("jogo"))) if _n(p.get("jogo")) != "" else "")
 				_tx(sub + "  ·  " + _ha(_n(p.get("criadoEm"))), Vector2(r.position.x + 84, r.position.y + 64), 15, MUTED, false,
 					r.size.x - 120)
@@ -1509,8 +1520,8 @@ func _desenha_post(w: float, h: float) -> void:
 	_desenha_img(_n(post.get("arquivo")), ir, 1280, 18)
 	var x := ir.end.x + 36
 	var cw := w - x - 56
-	_avatar(Vector2(x + 30, 150), 30, _n(autor.get("avatar")), _n(autor.get("apelido")), _n(autor.get("cor")))
-	_tx(_n(autor.get("apelido")), Vector2(x + 74, 146), 21, WHITE, true, cw - 80)
+	_avatar(Vector2(x + 30, 150), 30, _n(autor.get("avatar")), _apelido(autor), _n(autor.get("cor")))
+	_tx(_apelido(autor), Vector2(x + 74, 146), 21, WHITE, true, cw - 80)
 	_tx(_ha(_n(post.get("criadoEm"))) + ((" · " + _n(post.get("jogo"))) if _n(post.get("jogo")) != "" else ""),
 		Vector2(x + 74, 172), 15, MUTED, false, cw - 80)
 	var y := 214.0
@@ -1529,8 +1540,8 @@ func _desenha_post(w: float, h: float) -> void:
 		var ca: Dictionary = c.get("autor", {})
 		if y > base - 40:
 			break
-		_avatar(Vector2(x + 16, y + 16), 16, _n(ca.get("avatar")), _n(ca.get("apelido")), _n(ca.get("cor")))
-		_tx(_n(ca.get("apelido")), Vector2(x + 42, y + 14), 15, WHITE, true, cw - 50)
+		_avatar(Vector2(x + 16, y + 16), 16, _n(ca.get("avatar")), _apelido(ca), _n(ca.get("cor")))
+		_tx(_apelido(ca), Vector2(x + 42, y + 14), 15, WHITE, true, cw - 50)
 		var t := _n(c.get("texto"))
 		draw_multiline_string(font, Vector2(x + 42, y + 36), t, HORIZONTAL_ALIGNMENT_LEFT, cw - 50, 15, 3,
 			Color(MUTED, 0.6 if c.get("enviando", false) else 1.0))
@@ -1583,8 +1594,8 @@ func _desenha_publicar(w: float, h: float) -> void:
 
 func _desenha_conversa(w: float, h: float) -> void:
 	var a := _amigo(alvo)
-	_avatar(Vector2(96, 166), 34, _n(a.get("avatar")), _n(a.get("apelido")), _n(a.get("cor")), _cor_status(a))
-	_tx(_n(a.get("apelido")), Vector2(146, 160), 24, WHITE, true)
+	_avatar(Vector2(96, 166), 34, _n(a.get("avatar")), _apelido(a), _n(a.get("cor")), _cor_status(a))
+	_tx(_apelido(a), Vector2(146, 160), 24, WHITE, true)
 	_tx(_situacao(a), Vector2(146, 186), 15, MUTED)
 	draw_line(Vector2(56, 214), Vector2(w - 56, 214), Color(1, 1, 1, 0.10), 1.0)
 	# balões de baixo para cima (o mais novo embaixo)

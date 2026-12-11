@@ -507,6 +507,17 @@ func _build_sound_items() -> void:
 
 # ---------------------------------------------------------------- Fase 10: SkyNetwork
 
+# 11/dez: perfis com o nome padrão ("Jogador 2") mostram o ID da conta (@camis) no lugar do nome
+func _apelido(p) -> String:
+	if typeof(p) != TYPE_DICTIONARY:
+		return ""
+	var ap := _nulo(p.get("apelido"))
+	var us := _nulo(p.get("usuario"))
+	if us != "" and (ap == "" or (ap.begins_with("Jogador ") and ap.length() <= 10)):
+		return "@" + us
+	return ap
+
+
 func _nulo(v) -> String:
 	return "" if v == null else str(v)
 
@@ -544,10 +555,10 @@ func _on_net(data: Dictionary, sec: int) -> void:
 	else:
 		var conta: String = _nulo(eu.get("usuario"))
 		if conta != "":
-			items.append({"text": "%s   ·   Meu ID SkyNetwork:  %s" % [_nulo(eu.get("apelido")), conta], "action": "info"})
+			items.append({"text": "%s   ·   Meu ID SkyNetwork:  %s" % [_apelido(eu), conta], "action": "info"})
 		else:
 			items.append({"text": "%s   ·   Meu código de amigo:  %s   (crie um ID para ser achado pelo nome)" % [
-				_nulo(eu.get("apelido")), _nulo(eu.get("codigo"))], "action": "info"})
+				_apelido(eu), _nulo(eu.get("codigo"))], "action": "info"})
 		grade_atual = _nulo(eu.get("avatar"))
 		items.append({"text": "Ícone do perfil: %s" % _nome_avatar(grade_atual), "action": "net_icones"})
 		if conta == "":
@@ -563,7 +574,7 @@ func _on_net(data: Dictionary, sec: int) -> void:
 		items.append({"text": "Conflito em %s: ficar com o save deste console" % _nulo(c.get("titulo")),
 			"action": "net_cmd", "arg": ["resolver", chave, "console"]})
 	for p in data.get("pedidos", []):
-		var quem: String = _nulo(p.get("de", {}).get("apelido"))
+		var quem: String = _apelido(p.get("de", {}))
 		items.append({"text": "Aceitar o pedido de amizade de " + quem, "action": "net_cmd", "arg": ["aceitar", str(p.get("amizadeId", ""))]})
 		items.append({"text": "Recusar o pedido de " + quem, "action": "net_cmd", "arg": ["recusar", str(p.get("amizadeId", ""))]})
 	items.append({"text": "Adicionar amigo  (pelo ID SkyNetwork ou código dele)", "action": "net_add"})
@@ -576,9 +587,9 @@ func _on_net(data: Dictionary, sec: int) -> void:
 			txt = "Online"
 		elif sit == "ausente":
 			txt = "Ausente"
-		items.append({"text": "%s   ·   %s" % [_nulo(a.get("apelido")), txt], "action": "net_amigo", "arg": str(a.get("id", ""))})
+		items.append({"text": "%s   ·   %s" % [_apelido(a), txt], "action": "net_amigo", "arg": str(a.get("id", ""))})
 	for p in data.get("enviados", []):
-		items.append({"text": "Pedido enviado para %s (aguardando)" % _nulo(p.get("para", {}).get("apelido")), "action": "info"})
+		items.append({"text": "Pedido enviado para %s (aguardando)" % _apelido(p.get("para", {})), "action": "info"})
 	var inv: bool = eu.get("invisivel", false)
 	items.append({"text": "Invisível: " + ("ligado  (os amigos veem você offline)" if inv else "desligado"),
 		"action": "net_cmd", "arg": ["invisivel", "off" if inv else "on"]})
@@ -602,7 +613,7 @@ func _on_net(data: Dictionary, sec: int) -> void:
 
 func _net_itens_amigo(a: Dictionary) -> void:
 	var id: String = str(a.get("id", ""))
-	var nome: String = _nulo(a.get("apelido"))
+	var nome: String = _apelido(a)
 	items = [{"text": "← Voltar à SkyNetwork", "action": "net_voltar", "titulo": nome}]
 	for m in NET_RAPIDAS:
 		items.append({"text": "Enviar:  " + m, "action": "net_cmd", "arg": ["mensagem", id, m]})

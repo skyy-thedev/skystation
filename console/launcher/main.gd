@@ -50,7 +50,7 @@ const ROM_SYSTEMS := {
 	"ps4": {"badge": "PS4", "name": "PlayStation 4", "color": "#5b8cff", "icon": "disc4", "exts": []},
 	"switch": {"badge": "NX", "name": "Nintendo Switch", "color": "#ff5a5a", "icon": "cartNX", "exts": ["nsp", "xci"]},
 	"wiiu": {"badge": "Wii U", "name": "Nintendo Wii U", "color": "#3fb7e8", "icon": "discU", "exts": ["wua", "wud", "wux", "rpx"]},
-	"vita": {"badge": "Vita", "name": "PS Vita", "color": "#4f7cff", "icon": "cartV", "exts": ["vpk", "zip"]},
+	"vita": {"badge": "Vita", "name": "PS Vita", "color": "#4f7cff", "icon": "vita", "exts": ["vpk", "zip"]},
 	"xbox": {"badge": "Xbox", "name": "Xbox", "color": "#6ccf3f", "icon": "discXB", "exts": ["iso", "xiso"]},
 	"dc": {"badge": "DC", "name": "Dreamcast", "color": "#ff8a3d", "icon": "discD", "exts": ["chd", "gdi", "cdi", "cue"]},
 	"saturn": {"badge": "SAT", "name": "Sega Saturn", "color": "#a0a8ff", "icon": "discS", "exts": ["chd", "cue", "ccd", "m3u"]},
@@ -423,6 +423,8 @@ func _ready() -> void:
 	if not THEME_ORDER.has(theme_key):
 		theme_key = "auto"
 	estilo = _read_text(conf_dir + "/estilo", Estilos.PADRAO).strip_edges()
+	if estilo == "linha":
+		estilo = "cinema"   # 11/dez: o Linha virou o Cinema (o Pôster saiu e cai no padrão)
 	if not Estilos.LISTA.has(estilo):
 		estilo = Estilos.PADRAO
 	cor_key = _read_text(conf_dir + "/cor", "").strip_edges()
@@ -718,6 +720,12 @@ func _handle_input(delta: float) -> void:
 			picker = {}
 			_play("back")
 			return
+	# 11/dez: L1/R1 (LB/RB, Q/E no teclado) trocam de categoria em todos os estilos
+	if picker.is_empty() and not panel_open:
+		if Input.is_action_just_pressed("sky_l1"):
+			_trocar_cat(-1)
+		elif Input.is_action_just_pressed("sky_r1"):
+			_trocar_cat(1)
 	var d := _nav_dir()
 	if d != hold_dir:
 		hold_dir = d
@@ -730,11 +738,16 @@ func _handle_input(delta: float) -> void:
 			hold_t = 0.11
 			_move(d)
 
+	if sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] != "sistema":
+		_sys_entrar("")   # saiu da categoria Sistema: na volta ela mostra os grupos
 	if Input.is_action_just_pressed("sky_menu"):
 		_toggle_panel()
 	elif Input.is_action_just_pressed("sky_back"):
 		if panel_open:
 			_toggle_panel()
+		elif sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] == "sistema":
+			_play("back")
+			_sys_entrar("")
 	elif Input.is_action_just_pressed("sky_accept"):
 		if panel_open:
 			_panel_choose()
@@ -754,7 +767,16 @@ func _move(d: Vector2i) -> void:
 			_play("tick")
 		return
 	if Estilos.FILEIRA.has(estilo):
-		d = Vector2i(d.y, d.x)   # itens numa fileira: ◀ ▶ andam nos itens, ▲ ▼ trocam de categoria
+		# 11/dez: itens numa fileira: ◀ ▶ andam nos itens; a categoria troca com L1/R1 (_trocar_cat)
+		if estilo == "mosaico" and painel_sel >= 0:
+			_painel_mover(d)
+			return
+		if d.x == 0:
+			return
+		if estilo == "mosaico" and d.x > 0 and _cur_item() >= cats[cat]["items"].size() - 1:
+			_painel_mover(Vector2i(1, 0))   # ▶ depois da última capa: entra no painel da direita
+			return
+		d = Vector2i(0, d.x)
 	if d.x != 0:
 		var n: int = clamp(cat + d.x, 0, cats.size() - 1)
 		if n != cat:
@@ -771,6 +793,79 @@ func _move(d: Vector2i) -> void:
 			_save_state()
 
 
+func _ombro_nomes() -> Array:
+	# nomes dos botões que trocam de categoria, conforme o controle ligado
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return ["Q", "E"]
+	var n := Input.get_joy_name(pads[0]).to_lower()
+	if n.contains("xbox") or n.contains("x-box") or n.contains("xinput"):
+		return ["LB", "RB"]
+	return ["L1", "R1"]
+
+
+func _trocar_cat(dir: int) -> void:
+	# L1/R1: categoria anterior/seguinte. No Mosaico, R1 depois da última categoria entra no painel da
+	# direita (Continuar, SkyNetwork, Sistema) e L1 sai dele.
+	if cats.is_empty():
+		return
+	if estilo == "mosaico":
+		if painel_sel >= 0:
+			if dir < 0:
+				painel_sel = -1
+				_play("swoosh")
+			else:
+				_play("back")
+			return
+		if dir > 0 and cat >= cats.size() - 1:
+			_painel_mover(Vector2i(1, 0))
+			return
+	var n: int = clamp(cat + dir, 0, cats.size() - 1)
+	if n == cat:
+		_play("back")
+		return
+	cat = n
+	item_smooth = float(_cur_item())
+	_play("swoosh")
+	_save_state()
+
+
+# 11/dez: painel da direita do Mosaico. painel_sel = -1: foco na biblioteca; 0+: entrada do painel.
+var painel_sel: int = -1
+
+
+func _painel_itens() -> Array:
+	# o que dá para escolher no painel, na ordem de cima para baixo: [bloco, item]
+	var out: Array = []
+	for c in cats:
+		if str(c.get("id", "")) == "recentes" and not c["items"].is_empty():
+			out.append(["continuar", c["items"][0]])
+	for c in cats:
+		if str(c.get("id", "")) == "skynetwork":
+			for ni in c["items"].slice(0, 3):
+				out.append(["net", ni])
+	out.append(["sistema", _act("Sistema", "Configurações, Wi-Fi, Bluetooth, usuários e mais", "goto:sistema", "gear")])
+	return out
+
+
+func _painel_mover(d: Vector2i) -> void:
+	var p := _painel_itens()
+	if painel_sel < 0:
+		if d.x > 0:
+			painel_sel = 0
+			_play("swoosh")
+		return
+	if d.x < 0:
+		painel_sel = -1
+		_play("swoosh")
+		return
+	if d.y != 0:
+		var n: int = clamp(painel_sel + d.y, 0, p.size() - 1)
+		if n != painel_sel:
+			painel_sel = n
+			_play("tick")
+
+
 func _cur_item() -> int:
 	if cats.is_empty():
 		return 0
@@ -781,6 +876,13 @@ func _cur_item() -> int:
 func _cur() -> Dictionary:
 	if cats.is_empty():
 		return {}
+	if painel_sel >= 0:
+		if estilo != "mosaico" or panel_open:
+			painel_sel = -1
+		else:
+			var p := _painel_itens()
+			painel_sel = mini(painel_sel, p.size() - 1)
+			return p[painel_sel][1]
 	var items: Array = cats[cat]["items"]
 	if items.is_empty():
 		return {}
@@ -944,14 +1046,16 @@ func _on_fichas(r: Dictionary) -> void:
 	fichas_at = t + (5.0 if int(r.get("tentadas", 0)) >= 40 else 1800.0)   # mais na fila? continua já
 
 
-func _load_art(path: String) -> Texture2D:
+func _load_art(path: String, larg_max: int = 960) -> Texture2D:
 	if not FileAccess.file_exists(path):
 		return null
 	var img := Image.load_from_file(path)
 	if img == null or img.is_empty():
 		return null
-	if img.get_width() > 960:   # fundo: menor e um pouco macio de propósito (pesa menos e parece desfocado)
-		img.resize(960, int(img.get_height() * 960.0 / img.get_width()), Image.INTERPOLATE_BILINEAR)
+	# fundo: menor e um pouco macio de propósito (pesa menos e parece desfocado). Jogos de PC e prévias de
+	# tema pedem mais (11/dez: a arte de PC ficava borrada).
+	if img.get_width() > larg_max:
+		img.resize(larg_max, int(img.get_height() * float(larg_max) / img.get_width()), Image.INTERPOLATE_BILINEAR)
 	return ImageTexture.create_from_image(img)
 
 
@@ -961,17 +1065,27 @@ func _tick_art(delta: float) -> void:
 	if not it.is_empty() and it.get("kind", "") == "game" and not panel_open and not notif_open \
 			and storage_data.is_empty() and not recv_open and not viewer_open:
 		gid = str(it["game"]["id"])
+	elif not it.is_empty() and str(it.get("previa", "")) != "" and not panel_open:
+		gid = "previa:" + str(it["previa"])   # 11/dez: prévia do estilo na aba Temas
+	elif not it.is_empty() and str(it.get("kind", "")) == "shot" and not panel_open and not viewer_open:
+		gid = "shot:" + str(it.get("path", ""))   # 11/dez: a captura em foco vira o fundo/destaque (slide)
 	if gid != hover_id:
 		hover_id = gid
 		hover_t = 0.0
 	else:
 		hover_t += delta
-	var want: bool = gid != "" and hover_t >= ARTE_ESPERA
+	var rapida := gid.begins_with("previa:") or gid.begins_with("shot:")
+	var want: bool = gid != "" and (hover_t >= (0.15 if rapida else ARTE_ESPERA))
 	if want and art_for != gid:
-		var f := _ficha(it["game"])
+		var f := {} if rapida else _ficha(it["game"])
 		var tex: Texture2D = null
-		if f.has("arte") and f["arte"] != null:
-			tex = _load_art(fichas_dir + str(f["arte"]))
+		if gid.begins_with("previa:"):
+			tex = _load_art(str(it["previa"]), 1280)
+		elif gid.begins_with("shot:"):
+			tex = _load_art(str(it.get("path", "")), 1280)
+		elif f.has("arte") and f["arte"] != null:
+			var pc := str(it["game"].get("type", "")) == "windows"
+			tex = _load_art(fichas_dir + str(f["arte"]), 1920 if pc else 960)
 		art_is_cover = tex == null
 		if tex == null:
 			tex = it["cover"]   # sem arte larga: a própria capa, bem escurecida, faz o papel
@@ -981,7 +1095,7 @@ func _tick_art(delta: float) -> void:
 		art_a = 0.0
 		art_for = gid
 		ficha_on = f
-		ficha_on_game = it["game"]
+		ficha_on_game = it.get("game", {})
 	var on: bool = want and art_for == gid
 	art_a = move_toward(art_a, 1.0 if on else 0.0, delta * 1.6)
 	art_prev_a = move_toward(art_prev_a, 0.0, delta * 2.4)
@@ -1397,6 +1511,17 @@ func _toggle_fav(game_id: String) -> void:
 	_reload_games()
 
 
+# 11/dez: perfis com o nome padrão ("Jogador 2") mostram o ID da conta (@camis) no lugar do nome
+func _apelido(p) -> String:
+	if typeof(p) != TYPE_DICTIONARY:
+		return ""
+	var ap := _nulo(p.get("apelido"))
+	var us := _nulo(p.get("usuario"))
+	if us != "" and (ap == "" or (ap.begins_with("Jogador ") and ap.length() <= 10)):
+		return "@" + us
+	return ap
+
+
 func _nulo(v) -> String:
 	return "" if v == null else str(v)
 
@@ -1423,7 +1548,7 @@ func _net_load() -> bool:
 func _build_net_cat() -> Dictionary:
 	# Fase 10.7: a categoria SkyNetwork (antes "Amigos") concentra a rede: conta, amigos e opções,
 	# como a PSN no PS3/PS4. As telas de conta e opções ficam no painel da SkyNetwork (settings, seção 4).
-	var c_net := {"id": "skynetwork", "title": "SkyNetwork", "icon": "friends", "items": []}
+	var c_net := {"id": "skynetwork", "title": "SkyNetwork", "icon": "skynet", "items": []}
 	if not net.get("na_rede", false):
 		c_net["items"].append(_act("Entrar na SkyNetwork", "Digite o código de convite: amigos, mensagens, troféus e saves na nuvem", "net:net_entrar", "wifi"))
 		c_net["items"].append(_act("Já tenho um ID SkyNetwork", "Primeiro entre na rede com o convite; depois use o seu ID e a senha", "settings:4", "search"))
@@ -1446,7 +1571,7 @@ func _build_net_cat() -> Dictionary:
 	var resumo := "%d de %d amigos online" % [online, amigos.size()]
 	if not net.get("online", false):
 		resumo = "Sem conexão agora: os amigos voltam quando a internet voltar"
-	c_net["items"].append(_act(_nulo(eu.get("apelido")) if _nulo(eu.get("apelido")) != "" else profile_name,
+	c_net["items"].append(_act(_apelido(eu) if _apelido(eu) != "" else profile_name,
 		resumo + "  ·  A: atividade dos amigos, capturas e troféus", "hub:0", glifo_eu))
 	# Fase 11.4: salas de "jogar junto" abertas pelos amigos (vale por 30 min depois do convite)
 	var agora_utc := Time.get_unix_time_from_system()
@@ -1457,7 +1582,7 @@ func _build_net_cat() -> Dictionary:
 		if quando <= 0 or agora_utc - quando > 1800:
 			continue
 		c_net["items"].append(_act("Jogar junto: " + _nulo(m.get("jogo")),
-			"%s abriu a sala  ·  A para entrar como jogador 2 (precisa ter o mesmo jogo)" % _nulo(m.get("de", {}).get("apelido")),
+			"%s abriu a sala  ·  A para entrar como jogador 2 (precisa ter o mesmo jogo)" % _apelido(m.get("de", {})),
 			"netplay:" + _nulo(m.get("id")), "pad", accent))
 	c_net["items"].append(_act("Mensagens" + (" (%d novas)" % novas if novas > 0 else ""),
 		"Conversas com os amigos, respostas rápidas e convites para jogar", "hub:2", "bell", accent if novas > 0 else Color(0, 0, 0, 0)))
@@ -1473,7 +1598,7 @@ func _build_net_cat() -> Dictionary:
 		var sit: String = _nulo(a.get("status"))
 		var sub: String = "Online" if sit == "online" else ("Ausente" if sit == "ausente" else "Jogando " + _nulo(a.get("jogo")))
 		var glifo: String = "avatar:" + _nulo(a.get("avatar")) if _nulo(a.get("avatar")) != "" else "friends"
-		c_net["items"].append(_act(_nulo(a.get("apelido")), sub, "friend:" + _nulo(a.get("id")), glifo,
+		c_net["items"].append(_act(_apelido(a), sub, "friend:" + _nulo(a.get("id")), glifo,
 			Color.from_string(_nulo(a.get("cor")), Color("4fd1ff"))))
 	c_net["items"].append(_act("Amigos", "Todos os amigos, adicionar amigo pelo ID ou código", "hub:1", "friends"))
 	c_net["items"].append(_act("Meu perfil", "Publicar capturas, seus jogos e troféus, ícone, nome, sobre mim", "hub:4", glifo_eu))
@@ -1559,10 +1684,10 @@ func _act(title: String, sub: String, action: String, glyph: String, color: Colo
 func _build_cats() -> void:
 	var c_sys := {"id": "sistema", "title": "Sistema", "icon": "gear", "items": []}
 	var c_games := {"id": "jogos", "title": "Jogos", "icon": "pad", "items": []}
-	var c_ps1 := {"id": "ps1", "title": "PS1", "icon": "disc1", "items": []}
-	var c_ps2 := {"id": "ps2", "title": "PS2", "icon": "disc2", "items": []}
-	var c_ps3 := {"id": "ps3", "title": "PS3", "icon": "disc3", "items": []}
-	var c_psp := {"id": "psp", "title": "PSP", "icon": "discP", "items": []}
+	var c_ps1 := {"id": "ps1", "title": "PS1", "icon": "ps1", "items": []}
+	var c_ps2 := {"id": "ps2", "title": "PS2", "icon": "ps2", "items": []}
+	var c_ps3 := {"id": "ps3", "title": "PS3", "icon": "ps3", "items": []}
+	var c_psp := {"id": "psp", "title": "PSP", "icon": "psp", "items": []}
 	var c_snes := {"id": "snes", "title": "SNES", "icon": "cartS", "items": []}
 	var c_n64 := {"id": "n64", "title": "N64", "icon": "cart64", "items": []}
 	var by_sys := {"ps1": c_ps1, "ps2": c_ps2, "snes": c_snes, "n64": c_n64, "psp": c_psp, "ps3": c_ps3}
@@ -1571,7 +1696,7 @@ func _build_cats() -> void:
 		var ce := {"id": sid, "title": ROM_SYSTEMS[sid]["badge"], "icon": ROM_SYSTEMS[sid]["icon"], "items": []}
 		by_sys[sid] = ce
 		c_extra.append(ce)
-	var c_pc := {"id": "pc", "title": "PC", "icon": "monitor", "items": []}
+	var c_pc := {"id": "pc", "title": "PC", "icon": "pc", "items": []}
 	var c_apps := {"id": "apps", "title": "Apps", "icon": "apps", "items": []}
 	var c_power := {"id": "energia", "title": "Energia", "icon": "power", "items": []}
 	var c_recent := {"id": "recentes", "title": "Recentes", "icon": "clock", "items": []}
@@ -1611,7 +1736,7 @@ func _build_cats() -> void:
 		_act("Usuários", "Criar, renomear, trocar o ícone, excluir e entrar automaticamente ao ligar", "settings:5", "friends"),
 		_act("Wi-Fi", "Redes sem fio", "settings:0", "wifi"),
 		_act("Bluetooth", "Parear controles e fones", "settings:1", "bt"),
-		_act("SkyNetwork", "Amigos, mensagens e saves na nuvem", "settings:4", "wifi"),
+		_act("SkyNetwork", "Amigos, mensagens e saves na nuvem", "settings:4", "skynet"),
 		_act("Volume", "Ajuste com ◀ ▶", "slider:volume", "sound"),
 		_act("Saída de som", audio_out_txt, "audio_out", "speaker"),
 		_act("Brilho da tela", "Ajuste com ◀ ▶", "slider:brilho", "sun"),
@@ -1637,6 +1762,8 @@ func _build_cats() -> void:
 	var prev := _read_text("/opt/skystation.anterior/VERSION", "").strip_edges()
 	if prev != "":
 		c_sys["items"].append(_act("Voltar à versão anterior", "Se a atualização deu problema: volta para " + prev, "rollback", "refresh"))
+	sys_todos = c_sys["items"]
+	c_sys["items"] = _sys_visiveis()
 	# Favoritos (Fase 6.1) primeiro em cada lista, na mesma ordem de antes
 	for c in [c_games, c_ps1, c_ps2, c_ps3, c_psp, c_snes, c_n64, c_pc] + c_extra:
 		var fav_items: Array = c["items"].filter(func(i): return i.get("fav", false))
@@ -1728,7 +1855,10 @@ func _refresh_sys_items() -> void:
 			continue
 		if c["id"] != "sistema":
 			continue
-		for it in c["items"]:
+		for g in c["items"]:   # resumo dos grupos (perfil, bateria do controle…)
+			if str(g.get("action", "")).begins_with("grupo:") and str(g["action"]) != "grupo:":
+				g["sub"] = _sys_grupo_sub(str(g["action"]).substr(6))
+		for it in sys_todos:
 			match str(it.get("action", "")):
 				"storage":
 					it["sub"] = disk_txt
@@ -1764,6 +1894,90 @@ func _refresh_sys_items() -> void:
 					it["sub"] = _touch_txt()
 				"hwprofile":
 					it["sub"] = _hw_txt()
+
+
+# ---------------------------------------------------------------- 11/dez: Sistema em grupos
+# A categoria Sistema tinha 25 itens soltos. Agora mostra grupos (Perfis, Conectividade, Áudio…); A entra
+# no grupo e B (ou "Voltar") sai. sys_todos guarda todos os itens, como antes.
+const SYS_GRUPOS := [
+	["perfis", "Perfis", "friends", ["profile", "profile_new", "settings:5"]],
+	["conect", "Conectividade", "wifi", ["settings:0", "settings:1", "settings:4", "receive"]],
+	["audio", "Áudio", "sound", ["slider:volume", "audio_out", "music", "sounds", "boot_sound"]],
+	["tela", "Tela e temas", "palette", ["goto:temas", "slider:brilho", "tv", "gamescope"]],
+	["controles", "Controles", "pad", ["wake_pad", "touchpad"]],
+	["desempenho", "Desempenho e energia", "gauge", ["power_info", "modo_leve", "fps", "hwprofile"]],
+	["armazenamento", "Armazenamento", "drive", ["storage"]],
+	["sobre", "Atualização e informações", "refresh", ["update", "rollback", "settings:3"]],
+]
+var sys_todos: Array = []
+var sys_grupo: String = ""
+
+
+func _sys_filhos(gid: String) -> Array:
+	for g in SYS_GRUPOS:
+		if g[0] == gid:
+			var out: Array = []
+			for acao in g[3]:
+				for it in sys_todos:
+					if str(it.get("action", "")) == acao:
+						out.append(it)
+			return out
+	return []
+
+
+func _sys_grupo_sub(gid: String) -> String:
+	match gid:
+		"perfis":
+			return "Agora: " + profile_name + ("  +  " + jogador2_nome if jogador2_nome != "" else "") + "  ·  trocar, criar e gerenciar"
+		"conect":
+			return "Wi-Fi, Bluetooth, SkyNetwork e Central web (celular/PC)"
+		"audio":
+			return "Volume, saída de som, música ambiente e sons"
+		"tela":
+			return "Estilo, cor e papel de parede, brilho, modo TV e avisos"
+		"controles":
+			var b: Array = []
+			for i in pad_bats.size():
+				b.append("Controle %d: %d%%%s" % [i + 1, int(pad_bats[i][0]), " (carregando)" if bool(pad_bats[i][1]) else ""])
+			if b.is_empty():
+				b.append("%d ligado%s" % [pads, "" if pads == 1 else "s"])
+			return "  ·  ".join(b) + "  ·  ligar pelo controle e touchpad"
+		"desempenho":
+			return _power_txt() + "  ·  modo leve e medição"
+		"sobre":
+			return _update_txt()
+	return ""
+
+
+func _sys_visiveis() -> Array:
+	if sys_grupo == "":
+		var out: Array = []
+		for g in SYS_GRUPOS:
+			var f := _sys_filhos(g[0])
+			if f.size() == 1:
+				out.append(f[0])   # grupo de um item só (Armazenamento): o próprio item
+			elif not f.is_empty():
+				out.append(_act(g[1], _sys_grupo_sub(g[0]), "grupo:" + g[0], g[2]))
+		return out
+	var filhos := _sys_filhos(sys_grupo)
+	filhos.append(_act("Voltar", "Volta para os grupos do Sistema (B também volta)", "grupo:", "refresh"))
+	return filhos
+
+
+func _sys_entrar(gid: String) -> void:
+	var antes := sys_grupo
+	sys_grupo = gid
+	for c in cats:
+		if c["id"] == "sistema":
+			c["items"] = _sys_visiveis()
+			var sel := 0
+			if gid == "":   # ao sair, o foco volta para o grupo de onde veio
+				for i in c["items"].size():
+					if str(c["items"][i].get("action", "")) == "grupo:" + antes:
+						sel = i
+			item_sel["sistema"] = sel
+			if cats[cat]["id"] == "sistema":
+				item_smooth = float(sel)
 
 
 # ---------------------------------------------------------------- ações
@@ -1814,7 +2028,11 @@ func _activate() -> void:
 	if action.begins_with("estilo:"):
 		_set_estilo(action.substr(7))
 		return
+	if action.begins_with("grupo:"):
+		_sys_entrar(action.substr(6))
+		return
 	if action.begins_with("goto:"):
+		painel_sel = -1
 		for i in cats.size():
 			if cats[i]["id"] == action.substr(5):
 				cat = i
@@ -2433,7 +2651,7 @@ func _abrir_seletor(a: String, do_painel: bool) -> void:
 		"estilo":
 			var o := []
 			for k in Estilos.LISTA:
-				o.append([str(Estilos.NOMES[k]) + ("  (padrão)" if k == Estilos.PADRAO else ""), k])
+				o.append([str(Estilos.NOMES[k]) + ("  (recomendado)" if k == Estilos.PADRAO else ""), k])
 			_picker_open("Estilo da interface", o, estilo, func(v): _set_estilo(str(v)))
 		"cor":
 			var o := []
@@ -2626,19 +2844,41 @@ func _temas_itens() -> Array:
 	# para o estilo clássico, as cores das ondas
 	var o: Array = []
 	for k in Estilos.LISTA:
-		var sub := ("Em uso  ·  " if k == estilo else "") + str(Estilos.DESCR[k])
+		var sub := ("Em uso  ·  " if k == estilo else "") + ("Recomendado  ·  " if k == Estilos.PADRAO else "") + str(Estilos.DESCR[k])
 		var cor: Color = Estilos.DESTAQUE.get(k, Color("4fd1ff"))
-		o.append(_act("Estilo " + str(Estilos.NOMES[k]) + ("  ✓" if k == estilo else ""), sub, "estilo:" + k, "palette", cor))
+		var item := _act("Estilo " + str(Estilos.NOMES[k]) + ("  ✓" if k == estilo else ""), sub, "estilo:" + k, "palette", cor)
+		# 11/dez: a captura de como o estilo fica, como capa e como fundo quando o item está em foco
+		var previa := ProjectSettings.globalize_path("res://previas/" + k + ".webp")
+		if FileAccess.file_exists(previa):
+			item["previa"] = previa
+			item["cover"] = _previa_capa(k, previa)
+		o.append(item)
+	o.append(_act("Brilho da tela", "Ajuste com ◀ ▶", "slider:brilho", "sun"))
 	o.append(_act("Cor de destaque", _cor_txt(), "cor", "palette"))
 	o.append(_act("Papel de parede", _fundo_txt(), "wallpaper", "palette"))
 	o.append(_act("Cores do estilo clássico", _theme_name(), "theme", "palette"))
 	return o
 
 
+var previa_capas: Dictionary = {}
+
+
+func _previa_capa(k: String, path: String) -> Texture2D:
+	if not previa_capas.has(k):
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			img.resize(480, int(img.get_height() * 480.0 / img.get_width()), Image.INTERPOLATE_BILINEAR)
+			previa_capas[k] = ImageTexture.create_from_image(img)
+		else:
+			previa_capas[k] = null
+	return previa_capas[k]
+
+
 func _set_estilo(k: String) -> void:
 	if not Estilos.LISTA.has(k):
 		return
 	estilo = k
+	painel_sel = -1
 	_write_text(conf_dir + "/estilo", estilo)
 	_apply_theme(true)
 	_refresh_sys_items()
@@ -2895,7 +3135,16 @@ func _read_power() -> void:
 	var was := on_battery
 	on_battery = bat_cap >= 0 and (ac == 0 or (ac < 0 and not bat_charging))
 	temp_c = -1
-	var tz := DirAccess.open("/sys/class/thermal")
+	# 11/dez: primeiro o sensor do processador (k10temp/zenpower no AMD, coretemp no Intel), como o
+	# sky-sysmon; muitos PCs AMD não têm a zona térmica "x86_pkg_temp" e a temperatura ficava "—"
+	var hw := DirAccess.open("/sys/class/hwmon")
+	if hw != null:
+		for d in hw.get_directories():
+			if _read_text("/sys/class/hwmon/%s/name" % d, "").strip_edges() in ["k10temp", "coretemp", "zenpower"]:
+				var v := _read_text("/sys/class/hwmon/%s/temp1_input" % d, "").strip_edges()
+				if v.is_valid_int():
+					temp_c = maxi(temp_c, v.to_int() / 1000)
+	var tz := DirAccess.open("/sys/class/thermal") if temp_c < 0 else null
 	if tz != null:
 		for z in tz.get_directories():
 			if _read_text("/sys/class/thermal/%s/type" % z, "") in ["x86_pkg_temp", "acpitz"]:
@@ -4469,7 +4718,7 @@ func _build_store_cat() -> Dictionary:
 	var itens: Array = loja.get("itens", [])
 	if itens.is_empty() and not net.get("na_rede", false):
 		return {}
-	var c := {"id": "skystore", "title": "SkyStore", "icon": "download", "items": []}
+	var c := {"id": "skystore", "title": "SkyStore", "icon": "store", "items": []}
 	c["items"].append(_act("Abrir a SkyStore", "Jogos, apps e emuladores  ·  L1/R1 trocam as seções", "loja_vitrine",
 		"download", Color(accent)))
 	if itens.is_empty():
@@ -5628,8 +5877,88 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 			_rrect(Rect2(c.x - s * 0.1, c.y - s * 0.34, s * 0.2, s * 0.08), col, int(s * 0.03))
 			draw_line(c + Vector2(-s * 0.08, -s * 0.06), c + Vector2(-s * 0.08, s * 0.2), col, lw, true)
 			draw_line(c + Vector2(s * 0.08, -s * 0.06), c + Vector2(s * 0.08, s * 0.2), col, lw, true)
+		"store":
+			# SkyStore: sacola com uma estrela de quatro pontas (o "céu" da marca)
+			draw_arc(c + Vector2(0, -s * 0.16), s * 0.15, PI, TAU, 20, col, lw, true)
+			var bag := PackedVector2Array([c + Vector2(-s * 0.34, -s * 0.16), c + Vector2(s * 0.34, -s * 0.16),
+				c + Vector2(s * 0.40, s * 0.38), c + Vector2(-s * 0.40, s * 0.38), c + Vector2(-s * 0.34, -s * 0.16)])
+			draw_polyline(bag, col, lw, true)
+			_estrela(c + Vector2(0, s * 0.11), s * 0.19, col)
+		"skynet":
+			# SkyNetwork: órbita com três pontos ligados ao centro
+			draw_arc(c, s * 0.38, 0, TAU, 48, Color(col, col.a * 0.5), lw * 0.8, true)
+			for k in 3:
+				var ang := -PI / 2.0 + k * TAU / 3.0
+				var p := c + Vector2(cos(ang), sin(ang)) * s * 0.38
+				draw_line(c, p, col, lw * 0.9, true)
+				draw_circle(p, s * 0.09, col, true, -1.0, true)
+			draw_circle(c, s * 0.12, col, true, -1.0, true)
+		"pc":
+			# Jogos de PC: monitor com o gabinete ao lado
+			_rrect(Rect2(c.x - s * 0.44, c.y - s * 0.30, s * 0.58, s * 0.42), Color(0, 0, 0, 0), int(s * 0.05), col, int(lw))
+			draw_line(c + Vector2(-s * 0.15, s * 0.12), c + Vector2(-s * 0.15, s * 0.26), col, lw, true)
+			draw_line(c + Vector2(-s * 0.30, s * 0.28), c + Vector2(s * 0.0, s * 0.28), col, lw, true)
+			_rrect(Rect2(c.x + s * 0.20, c.y - s * 0.36, s * 0.24, s * 0.66), Color(0, 0, 0, 0), int(s * 0.04), col, int(lw))
+			draw_circle(c + Vector2(s * 0.32, -s * 0.22), s * 0.04, col, true, -1.0, true)
+			draw_line(c + Vector2(s * 0.26, s * 0.16), c + Vector2(s * 0.38, s * 0.16), col, lw * 0.7, true)
+		"ps1", "ps2", "ps3", "psp", "vita":
+			_selo(kind, c, s, col)
 		_:
 			draw_circle(c, s * 0.3, col, false, lw, true)
+
+
+func _estrela(c: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for k in 8:
+		var ang := -PI / 2.0 + k * PI / 4.0
+		pts.append(c + Vector2(cos(ang), sin(ang)) * (r if k % 2 == 0 else r * 0.32))
+	draw_colored_polygon(pts, col)
+
+
+# 11/dez: selos próprios dos consoles PlayStation (não copiam o logo oficial): moldura arredondada
+# com "PS" pequeno e a geração em destaque. PSP e Vita têm a moldura de portátil (pílula com os analógicos).
+const SELOS := {"ps1": ["PS", "1"], "ps2": ["PS", "2"], "ps3": ["PS", "3"], "psp": ["", "PSP"], "vita": ["PS", "VITA"]}
+
+
+func _selo_medidas(kind: String, s: float) -> Array:
+	# [largura, altura, tamanho do "PS", tamanho da geração, largura do texto]
+	var par: Array = SELOS.get(kind, ["PS", "?"])
+	var hh := s * 0.56
+	var f1 := int(maxf(7.0, s * 0.25))
+	var f2 := int(maxf(9.0, s * (0.30 if str(par[1]).length() > 2 else 0.40)))
+	var tw: float = font.get_string_size(str(par[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, f1).x + (s * 0.03 if str(par[0]) != "" else 0.0) \
+		+ font_bold.get_string_size(str(par[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, f2).x
+	var portatil := kind == "psp" or kind == "vita"
+	var ww := tw + s * (0.82 if portatil else 0.32)
+	return [ww, hh, f1, f2, tw]
+
+
+func _selo_largura(kind: String, s: float) -> float:
+	return float(_selo_medidas(kind, s)[0])
+
+
+func _selo(kind: String, c: Vector2, s: float, col: Color) -> void:
+	var md := _selo_medidas(kind, s)
+	var ww: float = md[0]
+	var hh: float = md[1]
+	var lw: float = maxf(1.5, s * 0.045)
+	var portatil := kind == "psp" or kind == "vita"
+	var r := Rect2(c.x - ww / 2.0, c.y - hh / 2.0, ww, hh)
+	# PS1 de cantos quase retos (caixa cinza dos anos 90); os outros, mais arredondados
+	_rrect(r, Color(0, 0, 0, 0), int(hh * (0.5 if portatil else (0.08 if kind == "ps1" else 0.22))), col, int(round(lw)))
+	if portatil:   # os dois analógicos nas pontas
+		draw_circle(Vector2(r.position.x + hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
+		draw_circle(Vector2(r.end.x - hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
+	elif kind == "ps2":   # duas linhas finas embaixo, como a pilha de um console de pé
+		draw_line(Vector2(r.position.x + hh * 0.3, r.end.y - hh * 0.16), Vector2(r.end.x - hh * 0.3, r.end.y - hh * 0.16), Color(col, col.a * 0.6), lw * 0.7)
+	elif kind == "ps3":   # um brilho diagonal no canto, de acabamento lustroso
+		draw_line(Vector2(r.end.x - hh * 0.42, r.position.y + hh * 0.18), Vector2(r.end.x - hh * 0.18, r.position.y + hh * 0.42), Color(col, col.a * 0.6), lw * 0.8, true)
+	var par: Array = SELOS.get(kind, ["PS", "?"])
+	var x: float = c.x - float(md[4]) / 2.0
+	var base := c.y + float(md[3]) * 0.36
+	_text(str(par[0]), Vector2(x, base), int(md[2]), Color(col, col.a * 0.75))
+	x += font.get_string_size(str(par[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(md[2])).x + (s * 0.03 if str(par[0]) != "" else 0.0)
+	_text(str(par[1]), Vector2(x, base), int(md[3]), col, true)
 
 
 # ---------------------------------------------------------------- 13.21: Quem vai jogar?

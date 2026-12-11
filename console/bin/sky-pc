@@ -663,10 +663,18 @@ def apps_com_icone(steam_ok, heroic_ok):
             continue
         os.makedirs(destino, exist_ok=True)
         capa_ = os.path.join(destino, "cover.png")
-        if not os.path.exists(capa_) or os.path.getmtime(capa_) < os.path.getmtime(icone):
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", icone, "-vf",
-                            f"scale=320:320,pad=600:900:(ow-iw)/2:(oh-ih)/2:color={cor}", capa_],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # 11/dez: o ícone é colado POR CIMA de um fundo liso (overlay). Com o "pad" de antes, a parte
+        # transparente do ícone continuava transparente e aparecia um quadrado em volta do logo.
+        # A marca .capa-v2 refaz as capas antigas uma vez.
+        marca = os.path.join(destino, ".capa-v2")
+        if not os.path.exists(capa_) or not os.path.exists(marca) or os.path.getmtime(capa_) < os.path.getmtime(icone):
+            r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c={cor}:s=600x900",
+                                "-i", icone, "-filter_complex",
+                                "[1:v]scale=320:320[ic];[0:v][ic]overlay=(W-w)/2:(H-h)/2:format=auto,format=rgb24",
+                                "-frames:v", "1", capa_],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if r.returncode == 0:
+                open(marca, "w").close()
         try:
             d = json.load(open(base))
         except (OSError, ValueError):
