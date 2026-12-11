@@ -206,6 +206,7 @@ const Estilos = preload("res://estilos.gd")
 const CORES := [["Padrão do estilo", ""], ["Ciano", "22d3ee"], ["Âmbar", "ffb020"], ["Lima", "c6f432"],
 	["Magenta", "ff4fd8"], ["Violeta", "8b5cf6"], ["Laranja", "ff7a1a"], ["Vermelho", "e8361f"], ["Branco", "f2f6ff"]]
 var estilo: String = Estilos.PADRAO
+var _cv: CanvasItem = self   # onde _icon/_rrect/_text desenham (outra tela pode emprestar os ícones)
 var cor_key: String = ""         # cor de destaque escolhida ("" = a do estilo)
 var est = null
 var palette: Array = []
@@ -4045,16 +4046,16 @@ func _sb(key: String, col: Color, radius: int, border: Color = Color(0, 0, 0, 0)
 
 
 func _rrect(r: Rect2, col: Color, radius: int, border: Color = Color(0, 0, 0, 0), bw: int = 0) -> void:
-	draw_style_box(_sb("r", col, radius, border, bw), r)
+	_cv.draw_style_box(_sb("r", col, radius, border, bw), r)
 
 
 func _text(s: String, pos: Vector2, fsize: int, col: Color, bold: bool = false, width: float = -1.0,
 		align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
 	var f := font_bold if bold else font
 	if width > 0.0:
-		draw_string(f, pos, s, align, width, fsize, col, TextServer.JUSTIFICATION_NONE)
+		_cv.draw_string(f, pos, s, align, width, fsize, col, TextServer.JUSTIFICATION_NONE)
 	else:
-		draw_string(f, pos, s, align, -1, fsize, col)
+		_cv.draw_string(f, pos, s, align, -1, fsize, col)
 
 
 func _text_shadow(s: String, pos: Vector2, fsize: int, col: Color, bold: bool = false, width: float = -1.0,
@@ -5708,7 +5709,7 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 		var tex := _avatar_tex(kind.substr(7))
 		if tex != null:
 			var lado := s * 1.05
-			draw_texture_rect(tex, Rect2(c - Vector2(lado, lado) / 2.0, Vector2(lado, lado)), false, Color(1, 1, 1, col.a))
+			_cv.draw_texture_rect(tex, Rect2(c - Vector2(lado, lado) / 2.0, Vector2(lado, lado)), false, Color(1, 1, 1, col.a))
 			return
 		kind = "friends"
 	var lw: float = max(2.0, s * 0.07)
@@ -5719,192 +5720,241 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 				var dir := Vector2(cos(ang), sin(ang))
 				var p1 := c + dir * s * 0.30
 				var p2 := c + dir * s * 0.46
-				draw_line(p1, p2, col, s * 0.16, true)
-			draw_circle(c, s * 0.34, col, true, -1.0, true)
-			draw_circle(c, s * 0.15, Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK, true, -1.0, true)
+				_cv.draw_line(p1, p2, col, s * 0.16, true)
+			_cv.draw_circle(c, s * 0.34, col, true, -1.0, true)
+			_cv.draw_circle(c, s * 0.15, Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK, true, -1.0, true)
 		"pad":
 			var body := Rect2(c.x - s * 0.46, c.y - s * 0.22, s * 0.92, s * 0.44)
 			_rrect(body, col, int(s * 0.2))
-			draw_circle(c + Vector2(-s * 0.30, s * 0.16), s * 0.17, col, true, -1.0, true)
-			draw_circle(c + Vector2(s * 0.30, s * 0.16), s * 0.17, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(-s * 0.30, s * 0.16), s * 0.17, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(s * 0.30, s * 0.16), s * 0.17, col, true, -1.0, true)
 			var hole := Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK
-			draw_rect(Rect2(c.x - s * 0.33, c.y - s * 0.03, s * 0.16, s * 0.05), hole)
-			draw_rect(Rect2(c.x - s * 0.275, c.y - s * 0.085, s * 0.05, s * 0.16), hole)
+			_cv.draw_rect(Rect2(c.x - s * 0.33, c.y - s * 0.03, s * 0.16, s * 0.05), hole)
+			_cv.draw_rect(Rect2(c.x - s * 0.275, c.y - s * 0.085, s * 0.05, s * 0.16), hole)
 			for o in [Vector2(0.25, -0.05), Vector2(0.33, 0.02), Vector2(0.17, 0.02), Vector2(0.25, 0.09)]:
-				draw_circle(c + o * s, s * 0.035, hole, true, -1.0, true)
+				_cv.draw_circle(c + o * s, s * 0.035, hole, true, -1.0, true)
 		"disc", "disc1", "disc2", "disc3", "discP", "discG", "discW", "discX", "disc4", "discU", "discXB", "discD", "discS":
-			draw_arc(c, s * 0.42, 0, TAU, 64, col, lw, true)
-			draw_arc(c, s * 0.30, -0.6, 0.9, 24, Color(col, col.a * 0.45), lw * 0.6, true)
-			draw_circle(c, s * 0.10, col, false, lw * 0.8, true)
+			_cv.draw_arc(c, s * 0.42, 0, TAU, 64, col, lw, true)
+			_cv.draw_arc(c, s * 0.30, -0.6, 0.9, 24, Color(col, col.a * 0.45), lw * 0.6, true)
+			_cv.draw_circle(c, s * 0.10, col, false, lw * 0.8, true)
 			if kind != "disc":
 				var n := kind.substr(4)
-				draw_circle(c + Vector2(s * 0.30, s * 0.30), s * 0.17, col, true, -1.0, true)
+				_cv.draw_circle(c + Vector2(s * 0.30, s * 0.30), s * 0.17, col, true, -1.0, true)
 				_text(n, Vector2(c.x + s * 0.30 - s * 0.17, c.y + s * 0.30 + s * 0.09), int(s * 0.24),
 					Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK, true, s * 0.34,
 					HORIZONTAL_ALIGNMENT_CENTER)
 		"trophy":
 			var cup := PackedVector2Array([c + Vector2(-s * 0.26, -s * 0.36), c + Vector2(s * 0.26, -s * 0.36),
 				c + Vector2(s * 0.18, s * 0.04), c + Vector2(-s * 0.18, s * 0.04)])
-			draw_colored_polygon(cup, col)
-			draw_arc(c + Vector2(-s * 0.26, -s * 0.2), s * 0.12, PI * 0.5, PI * 1.5, 12, col, lw, true)
-			draw_arc(c + Vector2(s * 0.26, -s * 0.2), s * 0.12, -PI * 0.5, PI * 0.5, 12, col, lw, true)
-			draw_rect(Rect2(c.x - s * 0.04, c.y + s * 0.04, s * 0.08, s * 0.2), col)
-			draw_rect(Rect2(c.x - s * 0.2, c.y + s * 0.24, s * 0.4, s * 0.1), col)
+			_cv.draw_colored_polygon(cup, col)
+			_cv.draw_arc(c + Vector2(-s * 0.26, -s * 0.2), s * 0.12, PI * 0.5, PI * 1.5, 12, col, lw, true)
+			_cv.draw_arc(c + Vector2(s * 0.26, -s * 0.2), s * 0.12, -PI * 0.5, PI * 0.5, 12, col, lw, true)
+			_cv.draw_rect(Rect2(c.x - s * 0.04, c.y + s * 0.04, s * 0.08, s * 0.2), col)
+			_cv.draw_rect(Rect2(c.x - s * 0.2, c.y + s * 0.24, s * 0.4, s * 0.1), col)
 		"cartS", "cart64", "cartD", "cart3", "cartA", "cartB", "cartN", "cartM", "cartNX", "cartV":
 			_rrect(Rect2(c.x - s * 0.36, c.y - s * 0.40, s * 0.72, s * 0.80), Color(0, 0, 0, 0), 5, col, int(lw))
-			draw_line(c + Vector2(-s * 0.22, -s * 0.22), c + Vector2(s * 0.22, -s * 0.22), Color(col, col.a * 0.5), lw)
+			_cv.draw_line(c + Vector2(-s * 0.22, -s * 0.22), c + Vector2(s * 0.22, -s * 0.22), Color(col, col.a * 0.5), lw)
 			var ctxt: String = {"cartS": "S", "cart64": "64", "cartD": "DS", "cart3": "3D", "cartA": "A", "cartB": "GB", "cartN": "N", "cartM": "M", "cartNX": "NX", "cartV": "V"}.get(kind, "")
 			_text(ctxt, Vector2(c.x - s * 0.36, c.y + s * 0.24), int(s * 0.34), col, true,
 				s * 0.72, HORIZONTAL_ALIGNMENT_CENTER)
 		"monitor":
 			_rrect(Rect2(c.x - s * 0.42, c.y - s * 0.32, s * 0.84, s * 0.52), Color(0, 0, 0, 0), 4, col, int(lw))
-			draw_line(c + Vector2(0, s * 0.2), c + Vector2(0, s * 0.34), col, lw)
-			draw_line(c + Vector2(-s * 0.18, s * 0.36), c + Vector2(s * 0.18, s * 0.36), col, lw, true)
+			_cv.draw_line(c + Vector2(0, s * 0.2), c + Vector2(0, s * 0.34), col, lw)
+			_cv.draw_line(c + Vector2(-s * 0.18, s * 0.36), c + Vector2(s * 0.18, s * 0.36), col, lw, true)
 		"apps":
 			for ix in 2:
 				for iy in 2:
 					_rrect(Rect2(c.x - s * 0.36 + ix * s * 0.40, c.y - s * 0.36 + iy * s * 0.40, s * 0.32, s * 0.32),
 						col, int(s * 0.08))
 		"power":
-			draw_arc(c, s * 0.34, -PI / 2.0 + 0.62, PI * 1.5 - 0.62, 48, col, lw * 1.2, true)
-			draw_line(c + Vector2(0, -s * 0.44), c + Vector2(0, -s * 0.06), col, lw * 1.2, true)
+			_cv.draw_arc(c, s * 0.34, -PI / 2.0 + 0.62, PI * 1.5 - 0.62, 48, col, lw * 1.2, true)
+			_cv.draw_line(c + Vector2(0, -s * 0.44), c + Vector2(0, -s * 0.06), col, lw * 1.2, true)
 		"wifi":
 			for i in 3:
-				draw_arc(c + Vector2(0, s * 0.22), s * (0.18 + i * 0.15), -PI * 0.78, -PI * 0.22, 24, col, lw, true)
-			draw_circle(c + Vector2(0, s * 0.22), s * 0.06, col, true, -1.0, true)
+				_cv.draw_arc(c + Vector2(0, s * 0.22), s * (0.18 + i * 0.15), -PI * 0.78, -PI * 0.22, 24, col, lw, true)
+			_cv.draw_circle(c + Vector2(0, s * 0.22), s * 0.06, col, true, -1.0, true)
 		"bt":
 			var pts := PackedVector2Array([c + Vector2(-s * 0.2, -s * 0.18), c + Vector2(s * 0.2, s * 0.16),
 				c + Vector2(0, s * 0.36), c + Vector2(0, -s * 0.36), c + Vector2(s * 0.2, -s * 0.16),
 				c + Vector2(-s * 0.2, s * 0.18)])
-			draw_polyline(pts, col, lw, true)
+			_cv.draw_polyline(pts, col, lw, true)
 		"sound":
 			var sp := PackedVector2Array([c + Vector2(-s * 0.36, -s * 0.12), c + Vector2(-s * 0.2, -s * 0.12),
 				c + Vector2(0, -s * 0.32), c + Vector2(0, s * 0.32), c + Vector2(-s * 0.2, s * 0.12),
 				c + Vector2(-s * 0.36, s * 0.12)])
-			draw_colored_polygon(sp, col)
-			draw_arc(c + Vector2(s * 0.04, 0), s * 0.18, -0.9, 0.9, 16, col, lw, true)
-			draw_arc(c + Vector2(s * 0.04, 0), s * 0.32, -0.9, 0.9, 16, col, lw, true)
+			_cv.draw_colored_polygon(sp, col)
+			_cv.draw_arc(c + Vector2(s * 0.04, 0), s * 0.18, -0.9, 0.9, 16, col, lw, true)
+			_cv.draw_arc(c + Vector2(s * 0.04, 0), s * 0.32, -0.9, 0.9, 16, col, lw, true)
 		"info":
-			draw_arc(c, s * 0.40, 0, TAU, 48, col, lw, true)
-			draw_circle(c + Vector2(0, -s * 0.18), s * 0.05, col, true, -1.0, true)
-			draw_line(c + Vector2(0, -s * 0.06), c + Vector2(0, s * 0.22), col, lw * 1.2, true)
+			_cv.draw_arc(c, s * 0.40, 0, TAU, 48, col, lw, true)
+			_cv.draw_circle(c + Vector2(0, -s * 0.18), s * 0.05, col, true, -1.0, true)
+			_cv.draw_line(c + Vector2(0, -s * 0.06), c + Vector2(0, s * 0.22), col, lw * 1.2, true)
 		"drive":
 			_rrect(Rect2(c.x - s * 0.42, c.y - s * 0.2, s * 0.84, s * 0.4), Color(0, 0, 0, 0), int(s * 0.08), col, int(lw))
-			draw_circle(c + Vector2(s * 0.26, 0), s * 0.05, col, true, -1.0, true)
-			draw_line(c + Vector2(-s * 0.28, 0), c + Vector2(s * 0.06, 0), col, lw, true)
+			_cv.draw_circle(c + Vector2(s * 0.26, 0), s * 0.05, col, true, -1.0, true)
+			_cv.draw_line(c + Vector2(-s * 0.28, 0), c + Vector2(s * 0.06, 0), col, lw, true)
 		"palette":
-			draw_arc(c, s * 0.40, 0, TAU, 48, col, lw, true)
+			_cv.draw_arc(c, s * 0.40, 0, TAU, 48, col, lw, true)
 			var cols := [Color("ff7ad0"), Color("54f0b8"), Color("5fdcff"), Color("ff9a52")]
 			for i in 4:
 				var ang := -PI * 0.75 + i * PI * 0.42
-				draw_circle(c + Vector2(cos(ang), sin(ang)) * s * 0.22, s * 0.08, Color(cols[i], col.a), true, -1.0, true)
+				_cv.draw_circle(c + Vector2(cos(ang), sin(ang)) * s * 0.22, s * 0.08, Color(cols[i], col.a), true, -1.0, true)
 		"note":
-			draw_circle(c + Vector2(-s * 0.14, s * 0.22), s * 0.12, col, true, -1.0, true)
-			draw_line(c + Vector2(-s * 0.03, s * 0.22), c + Vector2(-s * 0.03, -s * 0.34), col, lw, true)
-			draw_line(c + Vector2(-s * 0.03, -s * 0.34), c + Vector2(s * 0.22, -s * 0.22), col, lw, true)
+			_cv.draw_circle(c + Vector2(-s * 0.14, s * 0.22), s * 0.12, col, true, -1.0, true)
+			_cv.draw_line(c + Vector2(-s * 0.03, s * 0.22), c + Vector2(-s * 0.03, -s * 0.34), col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.03, -s * 0.34), c + Vector2(s * 0.22, -s * 0.22), col, lw, true)
 		"gauge":
-			draw_arc(c + Vector2(0, s * 0.1), s * 0.38, PI, TAU, 32, col, lw, true)
-			draw_line(c + Vector2(0, s * 0.1), c + Vector2(s * 0.2, -s * 0.16), col, lw, true)
-			draw_circle(c + Vector2(0, s * 0.1), s * 0.06, col, true, -1.0, true)
+			_cv.draw_arc(c + Vector2(0, s * 0.1), s * 0.38, PI, TAU, 32, col, lw, true)
+			_cv.draw_line(c + Vector2(0, s * 0.1), c + Vector2(s * 0.2, -s * 0.16), col, lw, true)
+			_cv.draw_circle(c + Vector2(0, s * 0.1), s * 0.06, col, true, -1.0, true)
 		"refresh":
-			draw_arc(c, s * 0.34, -PI * 0.35, PI * 1.45, 40, col, lw * 1.1, true)
+			_cv.draw_arc(c, s * 0.34, -PI * 0.35, PI * 1.45, 40, col, lw * 1.1, true)
 			var tip := c + Vector2(cos(-PI * 0.35), sin(-PI * 0.35)) * s * 0.34
-			draw_colored_polygon(PackedVector2Array([tip + Vector2(-s * 0.02, -s * 0.15),
+			_cv.draw_colored_polygon(PackedVector2Array([tip + Vector2(-s * 0.02, -s * 0.15),
 				tip + Vector2(s * 0.14, s * 0.04), tip + Vector2(-s * 0.13, s * 0.06)]), col)
 		"search":
-			draw_arc(c + Vector2(-s * 0.06, -s * 0.06), s * 0.24, 0, TAU, 32, col, lw, true)
-			draw_line(c + Vector2(s * 0.12, s * 0.12), c + Vector2(s * 0.34, s * 0.34), col, lw * 1.3, true)
+			_cv.draw_arc(c + Vector2(-s * 0.06, -s * 0.06), s * 0.24, 0, TAU, 32, col, lw, true)
+			_cv.draw_line(c + Vector2(s * 0.12, s * 0.12), c + Vector2(s * 0.34, s * 0.34), col, lw * 1.3, true)
 		"speaker":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.38, -s * 0.13), c + Vector2(-s * 0.2, -s * 0.13),
+			_cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.38, -s * 0.13), c + Vector2(-s * 0.2, -s * 0.13),
 				c + Vector2(0, -s * 0.33), c + Vector2(0, s * 0.33), c + Vector2(-s * 0.2, s * 0.13),
 				c + Vector2(-s * 0.38, s * 0.13)]), col)
 			_rrect(Rect2(c.x + s * 0.12, c.y - s * 0.3, s * 0.26, s * 0.6), Color(0, 0, 0, 0), int(s * 0.06), col, int(lw))
 		"sun":
-			draw_circle(c, s * 0.17, col, true, -1.0, true)
+			_cv.draw_circle(c, s * 0.17, col, true, -1.0, true)
 			for i in 8:
 				var ang := i * TAU / 8.0
 				var dir := Vector2(cos(ang), sin(ang))
-				draw_line(c + dir * s * 0.27, c + dir * s * 0.40, col, lw, true)
+				_cv.draw_line(c + dir * s * 0.27, c + dir * s * 0.40, col, lw, true)
 		"battery":
 			_rrect(Rect2(c.x - s * 0.38, c.y - s * 0.18, s * 0.68, s * 0.36), Color(0, 0, 0, 0), int(s * 0.07), col, int(lw))
-			draw_rect(Rect2(c.x + s * 0.30, c.y - s * 0.08, s * 0.08, s * 0.16), col)
-			draw_rect(Rect2(c.x - s * 0.30, c.y - s * 0.10, s * 0.38, s * 0.20), col)
+			_cv.draw_rect(Rect2(c.x + s * 0.30, c.y - s * 0.08, s * 0.08, s * 0.16), col)
+			_cv.draw_rect(Rect2(c.x - s * 0.30, c.y - s * 0.10, s * 0.38, s * 0.20), col)
 		"clock":
-			draw_arc(c, s * 0.38, 0, TAU, 48, col, lw, true)
-			draw_line(c, c + Vector2(0, -s * 0.24), col, lw, true)
-			draw_line(c, c + Vector2(s * 0.17, s * 0.06), col, lw, true)
+			_cv.draw_arc(c, s * 0.38, 0, TAU, 48, col, lw, true)
+			_cv.draw_line(c, c + Vector2(0, -s * 0.24), col, lw, true)
+			_cv.draw_line(c, c + Vector2(s * 0.17, s * 0.06), col, lw, true)
 		"camera":
 			_rrect(Rect2(c.x - s * 0.42, c.y - s * 0.22, s * 0.84, s * 0.52), Color(0, 0, 0, 0), int(s * 0.1), col, int(lw))
-			draw_rect(Rect2(c.x - s * 0.16, c.y - s * 0.32, s * 0.32, s * 0.1), col)
-			draw_arc(c + Vector2(0, s * 0.04), s * 0.15, 0, TAU, 32, col, lw, true)
+			_cv.draw_rect(Rect2(c.x - s * 0.16, c.y - s * 0.32, s * 0.32, s * 0.1), col)
+			_cv.draw_arc(c + Vector2(0, s * 0.04), s * 0.15, 0, TAU, 32, col, lw, true)
 		"usb":
-			draw_line(c + Vector2(0, s * 0.38), c + Vector2(0, -s * 0.28), col, lw, true)
-			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s * 0.42), c + Vector2(-s * 0.09, -s * 0.26),
+			_cv.draw_line(c + Vector2(0, s * 0.38), c + Vector2(0, -s * 0.28), col, lw, true)
+			_cv.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s * 0.42), c + Vector2(-s * 0.09, -s * 0.26),
 				c + Vector2(s * 0.09, -s * 0.26)]), col)
-			draw_line(c + Vector2(0, s * 0.12), c + Vector2(-s * 0.2, -s * 0.02), col, lw, true)
-			draw_circle(c + Vector2(-s * 0.2, -s * 0.06), s * 0.06, col, true, -1.0, true)
-			draw_line(c + Vector2(0, s * 0.2), c + Vector2(s * 0.2, s * 0.06), col, lw, true)
-			draw_rect(Rect2(c.x + s * 0.15, c.y - s * 0.02, s * 0.1, s * 0.1), col)
+			_cv.draw_line(c + Vector2(0, s * 0.12), c + Vector2(-s * 0.2, -s * 0.02), col, lw, true)
+			_cv.draw_circle(c + Vector2(-s * 0.2, -s * 0.06), s * 0.06, col, true, -1.0, true)
+			_cv.draw_line(c + Vector2(0, s * 0.2), c + Vector2(s * 0.2, s * 0.06), col, lw, true)
+			_cv.draw_rect(Rect2(c.x + s * 0.15, c.y - s * 0.02, s * 0.1, s * 0.1), col)
 		"moon":
-			draw_circle(c, s * 0.34, col, true, -1.0, true)
-			draw_circle(c + Vector2(s * 0.16, -s * 0.12), s * 0.30,
+			_cv.draw_circle(c, s * 0.34, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(s * 0.16, -s * 0.12), s * 0.30,
 				Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK, true, -1.0, true)
 		"download":
-			draw_line(c + Vector2(0, -s * 0.36), c + Vector2(0, s * 0.12), col, lw * 1.2, true)
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.18, s * 0.0), c + Vector2(s * 0.18, s * 0.0),
+			_cv.draw_line(c + Vector2(0, -s * 0.36), c + Vector2(0, s * 0.12), col, lw * 1.2, true)
+			_cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.18, s * 0.0), c + Vector2(s * 0.18, s * 0.0),
 				c + Vector2(0, s * 0.22)]), col)
-			draw_line(c + Vector2(-s * 0.34, s * 0.34), c + Vector2(s * 0.34, s * 0.34), col, lw * 1.2, true)
+			_cv.draw_line(c + Vector2(-s * 0.34, s * 0.34), c + Vector2(s * 0.34, s * 0.34), col, lw * 1.2, true)
 		"thermo":
 			_rrect(Rect2(c.x - s * 0.08, c.y - s * 0.38, s * 0.16, s * 0.5), Color(0, 0, 0, 0), int(s * 0.08), col, int(lw))
-			draw_circle(c + Vector2(0, s * 0.22), s * 0.14, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(0, s * 0.22), s * 0.14, col, true, -1.0, true)
 		"friends":
 			# duas pessoas: a de trás menor e mais apagada
 			var tras := Color(col, col.a * 0.55)
-			draw_circle(c + Vector2(s * 0.20, -s * 0.20), s * 0.13, tras, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(s * 0.20, -s * 0.20), s * 0.13, tras, true, -1.0, true)
 			_rrect(Rect2(c.x - s * 0.02, c.y - s * 0.02, s * 0.44, s * 0.30), tras, int(s * 0.13))
-			draw_circle(c + Vector2(-s * 0.12, -s * 0.14), s * 0.17, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(-s * 0.12, -s * 0.14), s * 0.17, col, true, -1.0, true)
 			_rrect(Rect2(c.x - s * 0.40, c.y + s * 0.08, s * 0.56, s * 0.30), col, int(s * 0.14))
 		"bell":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.30, s * 0.20), c + Vector2(-s * 0.22, s * 0.05),
+			_cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.30, s * 0.20), c + Vector2(-s * 0.22, s * 0.05),
 				c + Vector2(-s * 0.22, -s * 0.12), c + Vector2(-s * 0.12, -s * 0.28), c + Vector2(s * 0.12, -s * 0.28),
 				c + Vector2(s * 0.22, -s * 0.12), c + Vector2(s * 0.22, s * 0.05), c + Vector2(s * 0.30, s * 0.20)]), col)
-			draw_circle(c + Vector2(0, -s * 0.17), s * 0.2, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(0, -s * 0.17), s * 0.2, col, true, -1.0, true)
 			_rrect(Rect2(c.x - s * 0.34, c.y + s * 0.16, s * 0.68, s * 0.08), col, int(s * 0.04))
-			draw_circle(c + Vector2(0, s * 0.31), s * 0.07, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(0, s * 0.31), s * 0.07, col, true, -1.0, true)
 		"trash":
 			_rrect(Rect2(c.x - s * 0.24, c.y - s * 0.18, s * 0.48, s * 0.5), Color(0, 0, 0, 0), int(s * 0.05), col, int(lw))
-			draw_line(c + Vector2(-s * 0.32, -s * 0.24), c + Vector2(s * 0.32, -s * 0.24), col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.32, -s * 0.24), c + Vector2(s * 0.32, -s * 0.24), col, lw, true)
 			_rrect(Rect2(c.x - s * 0.1, c.y - s * 0.34, s * 0.2, s * 0.08), col, int(s * 0.03))
-			draw_line(c + Vector2(-s * 0.08, -s * 0.06), c + Vector2(-s * 0.08, s * 0.2), col, lw, true)
-			draw_line(c + Vector2(s * 0.08, -s * 0.06), c + Vector2(s * 0.08, s * 0.2), col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.08, -s * 0.06), c + Vector2(-s * 0.08, s * 0.2), col, lw, true)
+			_cv.draw_line(c + Vector2(s * 0.08, -s * 0.06), c + Vector2(s * 0.08, s * 0.2), col, lw, true)
 		"store":
 			# SkyStore: sacola com uma estrela de quatro pontas (o "céu" da marca)
-			draw_arc(c + Vector2(0, -s * 0.16), s * 0.15, PI, TAU, 20, col, lw, true)
+			_cv.draw_arc(c + Vector2(0, -s * 0.16), s * 0.15, PI, TAU, 20, col, lw, true)
 			var bag := PackedVector2Array([c + Vector2(-s * 0.34, -s * 0.16), c + Vector2(s * 0.34, -s * 0.16),
 				c + Vector2(s * 0.40, s * 0.38), c + Vector2(-s * 0.40, s * 0.38), c + Vector2(-s * 0.34, -s * 0.16)])
-			draw_polyline(bag, col, lw, true)
+			_cv.draw_polyline(bag, col, lw, true)
 			_estrela(c + Vector2(0, s * 0.11), s * 0.19, col)
 		"skynet":
 			# SkyNetwork: órbita com três pontos ligados ao centro
-			draw_arc(c, s * 0.38, 0, TAU, 48, Color(col, col.a * 0.5), lw * 0.8, true)
+			_cv.draw_arc(c, s * 0.38, 0, TAU, 48, Color(col, col.a * 0.5), lw * 0.8, true)
 			for k in 3:
 				var ang := -PI / 2.0 + k * TAU / 3.0
 				var p := c + Vector2(cos(ang), sin(ang)) * s * 0.38
-				draw_line(c, p, col, lw * 0.9, true)
-				draw_circle(p, s * 0.09, col, true, -1.0, true)
-			draw_circle(c, s * 0.12, col, true, -1.0, true)
+				_cv.draw_line(c, p, col, lw * 0.9, true)
+				_cv.draw_circle(p, s * 0.09, col, true, -1.0, true)
+			_cv.draw_circle(c, s * 0.12, col, true, -1.0, true)
 		"pc":
 			# Jogos de PC: monitor com o gabinete ao lado
 			_rrect(Rect2(c.x - s * 0.44, c.y - s * 0.30, s * 0.58, s * 0.42), Color(0, 0, 0, 0), int(s * 0.05), col, int(lw))
-			draw_line(c + Vector2(-s * 0.15, s * 0.12), c + Vector2(-s * 0.15, s * 0.26), col, lw, true)
-			draw_line(c + Vector2(-s * 0.30, s * 0.28), c + Vector2(s * 0.0, s * 0.28), col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.15, s * 0.12), c + Vector2(-s * 0.15, s * 0.26), col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.30, s * 0.28), c + Vector2(s * 0.0, s * 0.28), col, lw, true)
 			_rrect(Rect2(c.x + s * 0.20, c.y - s * 0.36, s * 0.24, s * 0.66), Color(0, 0, 0, 0), int(s * 0.04), col, int(lw))
-			draw_circle(c + Vector2(s * 0.32, -s * 0.22), s * 0.04, col, true, -1.0, true)
-			draw_line(c + Vector2(s * 0.26, s * 0.16), c + Vector2(s * 0.38, s * 0.16), col, lw * 0.7, true)
+			_cv.draw_circle(c + Vector2(s * 0.32, -s * 0.22), s * 0.04, col, true, -1.0, true)
+			_cv.draw_line(c + Vector2(s * 0.26, s * 0.16), c + Vector2(s * 0.38, s * 0.16), col, lw * 0.7, true)
 		"ps1", "ps2", "ps3", "psp", "vita":
 			_selo(kind, c, s, col)
+		# 11/dez: ícones das janelas de Configurações (settings.gd)
+		"lock":
+			_cv.draw_arc(c + Vector2(0, -s * 0.08), s * 0.17, PI, TAU, 18, col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.17, -s * 0.08), c + Vector2(-s * 0.17, s * 0.02), col, lw, true)
+			_cv.draw_line(c + Vector2(s * 0.17, -s * 0.08), c + Vector2(s * 0.17, s * 0.02), col, lw, true)
+			_rrect(Rect2(c.x - s * 0.28, c.y, s * 0.56, s * 0.38), col, int(s * 0.07))
+		"cloud":
+			_cv.draw_circle(c + Vector2(-s * 0.18, s * 0.06), s * 0.17, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(s * 0.06, -s * 0.06), s * 0.23, col, true, -1.0, true)
+			_cv.draw_circle(c + Vector2(s * 0.26, s * 0.08), s * 0.15, col, true, -1.0, true)
+			_rrect(Rect2(c.x - s * 0.36, c.y + s * 0.04, s * 0.76, s * 0.19), col, int(s * 0.09))
+		"eye":
+			var olho := PackedVector2Array()
+			for k in 25:
+				var tt := float(k) / 24.0 * TAU
+				olho.append(c + Vector2(cos(tt) * s * 0.40, sin(tt) * s * 0.22 * (1.0 - absf(cos(tt)) * 0.35)))
+			_cv.draw_polyline(olho, col, lw, true)
+			_cv.draw_circle(c, s * 0.11, col, true, -1.0, true)
+		"link":
+			for k in [-1.0, 1.0]:
+				var o: Vector2 = Vector2(s * 0.13, -s * 0.13) * k
+				_rrect(Rect2(c.x + o.x - s * 0.24, c.y + o.y - s * 0.11, s * 0.48, s * 0.22), Color(0, 0, 0, 0), int(s * 0.11), col, int(lw))
+		"exit":
+			_cv.draw_polyline(PackedVector2Array([c + Vector2(s * 0.02, -s * 0.34), c + Vector2(-s * 0.34, -s * 0.34),
+				c + Vector2(-s * 0.34, s * 0.34), c + Vector2(s * 0.02, s * 0.34)]), col, lw, true)
+			_cv.draw_line(c + Vector2(-s * 0.08, 0), c + Vector2(s * 0.38, 0), col, lw, true)
+			_cv.draw_polyline(PackedVector2Array([c + Vector2(s * 0.24, -s * 0.14), c + Vector2(s * 0.38, 0), c + Vector2(s * 0.24, s * 0.14)]), col, lw, true)
+		"chat":
+			_rrect(Rect2(c.x - s * 0.38, c.y - s * 0.30, s * 0.76, s * 0.48), col, int(s * 0.14))
+			_cv.draw_colored_polygon(PackedVector2Array([c + Vector2(-s * 0.18, s * 0.14), c + Vector2(-s * 0.24, s * 0.36),
+				c + Vector2(s * 0.02, s * 0.14)]), col)
+		"plus":
+			_cv.draw_line(c + Vector2(0, -s * 0.32), c + Vector2(0, s * 0.32), col, lw * 1.2, true)
+			_cv.draw_line(c + Vector2(-s * 0.32, 0), c + Vector2(s * 0.32, 0), col, lw * 1.2, true)
+		"user":
+			_cv.draw_circle(c + Vector2(0, -s * 0.14), s * 0.17, col, true, -1.0, true)
+			_rrect(Rect2(c.x - s * 0.30, c.y + s * 0.08, s * 0.60, s * 0.30), col, int(s * 0.14))
+		"check":
+			_cv.draw_polyline(PackedVector2Array([c + Vector2(-s * 0.30, 0), c + Vector2(-s * 0.08, s * 0.22), c + Vector2(s * 0.32, -s * 0.22)]), col, lw * 1.2, true)
+		"x":
+			_cv.draw_line(c + Vector2(-s * 0.26, -s * 0.26), c + Vector2(s * 0.26, s * 0.26), col, lw * 1.2, true)
+			_cv.draw_line(c + Vector2(s * 0.26, -s * 0.26), c + Vector2(-s * 0.26, s * 0.26), col, lw * 1.2, true)
 		_:
-			draw_circle(c, s * 0.3, col, false, lw, true)
+			_cv.draw_circle(c, s * 0.3, col, false, lw, true)
+
+
+## 11/dez: outra tela (as janelas de settings.gd) desenha os mesmos ícones do menu no próprio _draw dela
+func icone_em(alvo: CanvasItem, kind: String, c: Vector2, s: float, col: Color) -> void:
+	_cv = alvo
+	_icon(kind, c, s, col)
+	_cv = self
 
 
 func _estrela(c: Vector2, r: float, col: Color) -> void:
@@ -5912,7 +5962,7 @@ func _estrela(c: Vector2, r: float, col: Color) -> void:
 	for k in 8:
 		var ang := -PI / 2.0 + k * PI / 4.0
 		pts.append(c + Vector2(cos(ang), sin(ang)) * (r if k % 2 == 0 else r * 0.32))
-	draw_colored_polygon(pts, col)
+	_cv.draw_colored_polygon(pts, col)
 
 
 # 11/dez: selos próprios dos consoles PlayStation (não copiam o logo oficial): moldura arredondada
@@ -5947,12 +5997,12 @@ func _selo(kind: String, c: Vector2, s: float, col: Color) -> void:
 	# PS1 de cantos quase retos (caixa cinza dos anos 90); os outros, mais arredondados
 	_rrect(r, Color(0, 0, 0, 0), int(hh * (0.5 if portatil else (0.08 if kind == "ps1" else 0.22))), col, int(round(lw)))
 	if portatil:   # os dois analógicos nas pontas
-		draw_circle(Vector2(r.position.x + hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
-		draw_circle(Vector2(r.end.x - hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
+		_cv.draw_circle(Vector2(r.position.x + hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
+		_cv.draw_circle(Vector2(r.end.x - hh * 0.42, c.y), hh * 0.14, col, true, -1.0, true)
 	elif kind == "ps2":   # duas linhas finas embaixo, como a pilha de um console de pé
-		draw_line(Vector2(r.position.x + hh * 0.3, r.end.y - hh * 0.16), Vector2(r.end.x - hh * 0.3, r.end.y - hh * 0.16), Color(col, col.a * 0.6), lw * 0.7)
+		_cv.draw_line(Vector2(r.position.x + hh * 0.3, r.end.y - hh * 0.16), Vector2(r.end.x - hh * 0.3, r.end.y - hh * 0.16), Color(col, col.a * 0.6), lw * 0.7)
 	elif kind == "ps3":   # um brilho diagonal no canto, de acabamento lustroso
-		draw_line(Vector2(r.end.x - hh * 0.42, r.position.y + hh * 0.18), Vector2(r.end.x - hh * 0.18, r.position.y + hh * 0.42), Color(col, col.a * 0.6), lw * 0.8, true)
+		_cv.draw_line(Vector2(r.end.x - hh * 0.42, r.position.y + hh * 0.18), Vector2(r.end.x - hh * 0.18, r.position.y + hh * 0.42), Color(col, col.a * 0.6), lw * 0.8, true)
 	var par: Array = SELOS.get(kind, ["PS", "?"])
 	var x: float = c.x - float(md[4]) / 2.0
 	var base := c.y + float(md[3]) * 0.36
