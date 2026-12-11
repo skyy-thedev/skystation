@@ -5,30 +5,28 @@ extends RefCounted
 ## do main.gd, guardada como tema clássico.
 
 # 11/dez: Névoa é o padrão recomendado (vem primeiro e é a sugestão do assistente de primeiro acesso)
-const LISTA := ["nevoa", "linha", "holo", "orbita", "mosaico", "terminal", "poster", "neon", "ps3"]
+const LISTA := ["nevoa", "cinema", "mosaico", "neon", "terminal", "holo", "ps3"]
 const PADRAO := "nevoa"
 const NOMES := {
-	"linha": "Linha", "holo": "Holo", "orbita": "Órbita", "mosaico": "Mosaico", "nevoa": "Névoa",
-	"terminal": "Terminal", "poster": "Pôster", "neon": "Neon", "ps3": "Clássico (PS3)",
+	"cinema": "Cinema", "holo": "Holo", "mosaico": "Mosaico", "nevoa": "Névoa",
+	"terminal": "Terminal", "neon": "Neon", "ps3": "Clássico (PS3)",
 }
 const DESCR := {
-	"linha": "Cinema editorial: arte em tela cheia, lista numerada e título gigante",
+	"cinema": "Catálogo de streaming: arte em tela cheia e fileiras de capas",
 	"holo": "HUD tático: grade técnica, cantos chanfrados e fileira de capas",
-	"orbita": "Os jogos giram num anel; ficha grande ao lado",
 	"mosaico": "Painel em blocos: destaque, recentes, SkyNetwork e sistema",
 	"nevoa": "Tema claro e suave, capas grandes e arredondadas",
 	"terminal": "Retrô de monitor antigo, verde fósforo",
-	"poster": "Brutalista: blocos de borda grossa, vermelho e amarelo",
 	"neon": "Arcade anos 80: chão quadriculado e carrossel 3D",
 	"ps3": "A interface original, com as ondas e as cores do Tema",
 }
 # cor de destaque própria de cada estilo (a "Cor de destaque" das Configurações pode trocar)
 const DESTAQUE := {
-	"linha": Color("ffb020"), "holo": Color("22d3ee"), "orbita": Color("22d3ee"), "mosaico": Color("c6f432"),
-	"nevoa": Color("0e7490"), "terminal": Color("4ade80"), "poster": Color("e8361f"), "neon": Color("ff4fd8"),
+	"cinema": Color("e8463c"), "holo": Color("22d3ee"), "mosaico": Color("c6f432"),
+	"nevoa": Color("0e7490"), "terminal": Color("4ade80"), "neon": Color("ff4fd8"),
 }
 # estilos em que os itens ficam numa fileira: ◀ ▶ andam nos itens e L1/R1 trocam de categoria (11/dez)
-const FILEIRA := ["holo", "mosaico", "nevoa", "poster", "neon"]
+const FILEIRA := ["cinema", "holo", "mosaico", "nevoa", "neon"]
 const DIAS := ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
 const MESES := ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 
@@ -43,20 +41,16 @@ func desenhar(estilo: String, w: float, h: float, a: float) -> void:
 	match estilo:
 		"holo":
 			_holo(w, h, a)
-		"orbita":
-			_orbita(w, h, a)
 		"mosaico":
 			_mosaico(w, h, a)
 		"nevoa":
 			_nevoa(w, h, a)
 		"terminal":
 			_terminal(w, h, a)
-		"poster":
-			_poster(w, h, a)
 		"neon":
 			_neon(w, h, a)
 		_:
-			_linha(w, h, a)
+			_cinema(w, h, a)
 
 
 # ---------------------------------------------------------------- ajudantes
@@ -371,98 +365,145 @@ func _sel_rect(r: Rect2) -> void:
 	m.sel_rect = r   # de onde a capa "voa" para a tela de abertura do jogo
 
 
-# ---------------------------------------------------------------- 1. LINHA (padrão): cinema editorial
+# 11/dez: controles ligados com a bateria de cada um, à vista no cabeçalho de todos os estilos
+func _pads_larg(fs: int) -> float:
+	var n: int = m.pads
+	if n <= 0:
+		return 0.0
+	var tot := 0.0
+	for i in n:
+		tot += fs * 2.0
+		if i < m.pad_bats.size():
+			tot += _tw("%d%%" % int(m.pad_bats[i][0]), fs, true) + (fs * 0.9 if bool(m.pad_bats[i][1]) else 4.0)
+		tot += fs * 0.9
+	return tot
 
-func _linha(w: float, h: float, a: float) -> void:
-	var bg := Color("0a0908")
-	var txt := Color("f5f1ea")
-	var mudo := Color("a39a8c")
-	var apagado := Color("7d756a")
+
+func _pads_hud(xr: float, cy: float, fs: int, cor: Color, acc: Color, a: float) -> float:
+	# desenha alinhado à direita em xr; devolve onde terminou à esquerda (xr se não há controle)
+	var x := xr - _pads_larg(fs)
+	var x_ini := x
+	for i in m.pads:
+		m._icon("pad", Vector2(x + fs * 0.95, cy), fs * 1.9, Color(cor, a))
+		x += fs * 2.0
+		if i < m.pad_bats.size():
+			var cap := int(m.pad_bats[i][0])
+			var chg := bool(m.pad_bats[i][1])
+			if chg:   # raio: carregando
+				var b := Vector2(x + fs * 0.35, cy)
+				m.draw_colored_polygon(PackedVector2Array([b + Vector2(1, -7), b + Vector2(-4, 1), b + Vector2(-1, 1),
+					b + Vector2(-2, 7), b + Vector2(3, -2), b + Vector2(0, -2)]), Color(acc, a))
+				x += fs * 0.9
+			else:
+				x += 4.0
+			var baixa := cap <= 15 and not chg
+			_t("%d%%" % cap, Vector2(x, cy + fs * 0.36), fs, Color(Color("ff8a4a") if baixa else cor, a), true)
+			x += _tw("%d%%" % cap, fs, true)
+		x += fs * 0.9
+	return x_ini
+
+
+# ---------------------------------------------------------------- 1. CINEMA: catálogo de streaming
+# 11/dez: o antigo LINHA refeito no jeito "Netflix": arte do item em foco em tela cheia, ficha grande à
+# esquerda e fileiras de capas embaixo (a da categoria atual e a seguinte espiando). ◀ ▶ nas capas, L1/R1
+# trocam de categoria.
+
+func _cinema(w: float, h: float, a: float) -> void:
+	var bg := Color("0b0b0d")
+	var txt := Color("f6f6f6")
+	var mudo := Color("a9a9b0")
 	var acc: Color = m.accent
 	_fundo(bg, a)
 	var inf := _info()
 	var it: Dictionary = inf["it"]
-	# arte à direita, sumindo para a esquerda e para baixo
-	var ar := Rect2(w * 0.30, 0, w * 0.70, h)
-	var s := _arte(ar, a)
-	if not it.is_empty() and s < 1.0:
-		var c := _cor_item(it).darkened(0.35)
-		m._grad(Rect2(ar.position.x, 0, ar.size.x, h * 0.75), Color(c, 0.0), Color(c, 0.55 * (1.0 - s) * a), true)
-	_sumir_esq(Rect2(ar.position.x, 0, ar.size.x * 0.40, h), Color(bg, a))
-	_sumir_baixo(Rect2(ar.position.x, h * 0.40, ar.size.x, h * 0.60), Color(bg, 0.95 * a))
+	# arte em tela cheia (sem arte: a cor do item, bem escura), sumindo para a esquerda e para baixo
+	var ar := Rect2(w * 0.18, 0, w * 0.82, h * 0.80)
+	if not it.is_empty():
+		var c := _cor_item(it).darkened(0.45)
+		m._grad(ar, Color(c, 0.0), Color(c, 0.75 * a), true)
+	_arte(ar, a, 1.0)
+	_sumir_esq(Rect2(ar.position.x, 0, ar.size.x * 0.55, ar.size.y), Color(bg, a))
+	m._grad(Rect2(0, 0, w, 110), Color(bg, 0.85 * a), Color(bg, 0.0), false)
+	_sumir_baixo(Rect2(0, ar.end.y - h * 0.38, w, h * 0.38), Color(bg, a))
+	m.draw_rect(Rect2(0, ar.end.y, w, h - ar.end.y), Color(bg, a))
 
-	# cabeçalho: logo, abas, usuário e hora
-	_t("sky", Vector2(56, 52), 22, Color(txt, a), true)
-	var sw := _tw("sky", 22, true)
-	_t(".", Vector2(56 + sw, 52), 22, Color(acc, a), true)
-	_t("station", Vector2(56 + sw + _tw(".", 22, true), 52), 22, Color(txt, a), true)
-	var dir := _quem().to_upper()
+	# cabeçalho
+	_t("SKYSTATION", Vector2(52, 52), 24, Color(acc, a), true)
 	var hr := _hora()
 	var hw := _tw(hr, 15, true)
-	_t(hr, Vector2(w - 56 - hw, 51), 15, Color(txt, a), true)
-	var qw := _tw(dir, 13)
-	_t(dir, Vector2(w - 56 - hw - 24 - qw, 50), 13, Color(mudo, a))
-	var x_abas := 250.0
-	for e in _abas(x_abas, w - x_abas - qw - hw - 140, 13, 28, true):
+	_t(hr, Vector2(w - 52 - hw, 51), 15, Color(txt, a), true)
+	var av := Rect2(w - 52 - hw - 52, 28, 34, 34)
+	_r(av, Color(acc, a), 6)
+	_t(_quem().substr(0, 1).to_upper(), Vector2(av.position.x, 51), 15, Color(bg, a), true, av.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var xp := _pads_hud(av.position.x - 18, 45, 13, mudo, acc, a)
+	var xa := 52.0 + _tw("SKYSTATION", 24, true) + 70.0
+	var abas := _abas(xa, xp - 70 - xa, 14, 26, false)
+	_ombros(abas, 46, 11, Color(1, 1, 1, 0.12), txt, a, 16)
+	for e in abas:
 		var on: bool = e[0] == m.cat
-		_aba(e, Vector2(e[1], 50), 13, Color(txt if on else mudo, a), on)
+		_aba(e, Vector2(e[1], 51), 14, Color(txt if on else mudo, a), on)
 		if on:
-			_r(Rect2(e[1], 60, e[2], 2), Color(acc, a))
+			_r(Rect2(e[1], 60, e[2], 3), Color(acc, a), 1)
 
-	# lista numerada à esquerda
+	# ficha grande à esquerda
+	var y_fila := h - 232.0
+	if not it.is_empty():
+		var larg := minf(w * 0.46, 600.0)
+		var yb := y_fila - 44.0
+		var b := Rect2(52, yb - 48, 150, 48)
+		_r(b, Color(txt, a), 6)
+		_t("▶  " + str(inf["botao"]).to_upper(), Vector2(b.position.x, yb - 17), 16, Color(bg, a), true, b.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var b2 := Rect2(b.end.x + 12, yb - 48, 170, 48)
+		_r(b2, Color(Color("6d6d74"), 0.7 * a), 6)
+		_t("Y  Mais opções", Vector2(b2.position.x, yb - 17), 15, Color(txt, a), true, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var res := str(inf["resumo"])
+		var rh := _alto(res, larg, 16, 3)
+		var y := yb - 48 - 20 - rh
+		if res != "":
+			_multi(res, Vector2(52, y + 16), larg, 16, 3, Color(Color("dedee3"), a))
+		var tit := str(inf["titulo"])
+		var fs := 54 if _tw(tit, 54, true) < larg * 1.6 else 40
+		var th := _alto(tit, larg, fs, 2, true)
+		y -= 14 + th
+		_multi(tit, Vector2(50, y + fs * 0.92), larg, fs, 2, Color(0, 0, 0, 0.5 * a), true)
+		_multi(tit, Vector2(52, y + fs * 0.9), larg, fs, 2, Color(txt, a), true)
+		var linha := str(inf["linha"])
+		if linha != "":
+			_t(_fit(linha.to_upper(), 12, larg), Vector2(52, y - 10), 12, Color(acc, a), true)
+
+	# fileira da categoria atual
 	var itens := _itens()
 	var cur: int = m._cur_item()
-	var y0 := 132.0
-	var y1 := h - 80.0
-	m.draw_rect(Rect2(56, y0, 1, y1 - y0), Color(txt, 0.15 * a))
-	var passo := 38.0
-	var vis := int((y1 - y0) / passo)
+	_t(_cat_nome(), Vector2(52, y_fila), 17, Color(txt, a), true)
+	_t("%d / %d" % [cur + 1, itens.size()], Vector2(52 + _tw(_cat_nome(), 17, true) + 14, y_fila), 13, Color(mudo, a))
+	var ch := 150.0
+	var cw := ch * 0.75
+	var passo := cw + 14.0
+	var vis := maxi(1, int((w - 104) / passo))
 	var ini := _janela(itens.size(), vis, 2)
-	var larg_lista := minf(w * 0.30, 380.0)
+	var yc := y_fila + 18.0
 	for j in itens.size():
-		var y := y0 + 24.0 + (float(j) - ini) * passo
-		if y < y0 + 10.0 or y > y1:
+		var x := 52.0 + (float(j) - ini) * passo
+		if x < -cw or x > w:
 			continue
 		var on := j == cur
-		var ia := a * clampf((y1 - y) / 40.0, 0.0, 1.0)
-		var num := "%02d" % (j + 1)
+		var r := Rect2(x, yc, cw, ch)
 		if on:
-			_r(Rect2(54, y - 22, 4, 30), Color(acc, ia))
-			_t(num, Vector2(80, y), 12, Color(acc, ia), true)
-			_t(_fit(_titulo(itens[j]), 21, larg_lista - 60, true), Vector2(112, y + 1), 21, Color(txt, ia), true)
-		else:
-			_t(num, Vector2(80, y), 12, Color(apagado, ia))
-			_t(_fit(_titulo(itens[j]), 16, larg_lista - 60), Vector2(112, y), 16, Color(apagado.lightened(0.15), ia))
-	_t("%02d / %02d  ·  %s" % [cur + 1, itens.size(), _cat_nome().to_upper()], Vector2(56, h - 34), 12, Color(apagado, a))
-
-	# ficha: título gigante embaixo à direita
-	if it.is_empty():
-		return
-	var x0 := maxf(larg_lista + 110.0, w * 0.37)
-	var larg := w - x0 - 56.0
-	var yb := h - 64.0
-	var bot := Rect2(x0, yb - 50, 150, 50)
-	_r(bot, Color(acc, a), 4)
-	_t(str(inf["botao"]).to_upper(), Vector2(bot.position.x, yb - 18), 16, Color(bg, a), true, bot.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	var b2 := Rect2(x0 + 164, yb - 50, 140, 50)
-	_r(b2, Color(0, 0, 0, 0), 4, Color(txt, 0.35 * a), 1)
-	_t("Y  OPÇÕES", Vector2(b2.position.x, yb - 18), 14, Color(txt, a), true, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	var res := str(inf["resumo"])
-	var lr := minf(larg, 620.0)
-	var rh := _alto(res, lr, 16, 3)
-	var y_res := yb - 50 - 22 - rh
-	if res != "":
-		_multi(res, Vector2(x0, y_res + 16), lr, 16, 3, Color(Color("d6cfc4"), a))
-	var tit := str(inf["titulo"]).to_upper()
-	var fs := 64 if _tw(tit, 64, true) < larg * 1.7 else 44
-	var th := _alto(tit, larg, fs, 2, true)
-	var y_tit := y_res - 18 - th
-	_multi(tit, Vector2(x0, y_tit + fs * 0.92), larg, fs, 2, Color(txt, a), true)
-	var linha := str(inf["linha"]).to_upper()
-	if linha != "":
-		_t(_fit(linha, 12, larg), Vector2(x0, y_tit - 12), 12, Color(acc, a), true)
-	_sel_rect(Rect2(x0, y_tit, minf(larg, 300), th))
-	_dicas(w - 56, h - 30, 12, Color(apagado, 1.0), Color(txt, 0.8), a, true)
+			r = r.grow(6)
+		_capa(itens[j], r, a * (1.0 if on else 0.75))
+		if on:
+			_r(r.grow(2), Color(0, 0, 0, 0), 4, Color(txt, a), 3)
+			_sel_rect(r)
+	_sumir_esq(Rect2(0, yc - 8, 40, ch + 16), Color(bg, a))
+	# a categoria seguinte espiando embaixo
+	if m.cat + 1 < _cats().size():
+		var prox: Dictionary = _cats()[m.cat + 1]
+		var yp := yc + ch + 40.0
+		var ra := clampf((h - yp) / 30.0, 0.0, 1.0)
+		_t(str(prox.get("title", "")), Vector2(52, yp), 15, Color(mudo, ra * a), true)
+		var pi: Array = prox["items"]
+		for j in mini(pi.size(), vis + 1):
+			_capa(pi[j], Rect2(52.0 + j * passo, yp + 14, cw, ch), a * 0.35)
 
 
 # ---------------------------------------------------------------- 2. HOLO: HUD tático
@@ -492,10 +533,6 @@ func _holo(w: float, h: float, a: float) -> void:
 		m._grad(ar, Color(c, 0.0), Color(c, 0.6 * (1.0 - s) * a), true)
 	_sumir_esq(Rect2(ar.position.x, ar.position.y, 340, ar.size.y), Color(bg, a))
 	_sumir_baixo(Rect2(ar.position.x, ar.end.y - 160, ar.size.x, 160), Color(bg, a))
-	# colchetes da moldura da arte
-	var cc := Color(acc, 0.5 * a)
-	m.draw_polyline(PackedVector2Array([Vector2(w - 60, ar.position.y + 16), Vector2(w - 20, ar.position.y + 16), Vector2(w - 20, ar.position.y + 56)]), cc, 1.0)
-	m.draw_polyline(PackedVector2Array([Vector2(w - 60, ar.end.y - 16), Vector2(w - 20, ar.end.y - 16), Vector2(w - 20, ar.end.y - 56)]), cc, 1.0)
 
 	# cabeçalho
 	m.draw_rect(Rect2(0, 0, w, 64), Color(bg, 0.7 * a))
@@ -510,8 +547,9 @@ func _holo(w: float, h: float, a: float) -> void:
 	_t(ini, Vector2(chip.position.x, 38), 14, Color(bg, a), true, 36, HORIZONTAL_ALIGNMENT_CENTER)
 	var hw := _tw(hr, 14)
 	_t(hr, Vector2(chip.position.x - 20 - hw, 38), 14, Color(mudo, a))
+	var xp := _pads_hud(chip.position.x - 36 - hw, 33, 12, mudo, acc, a)
 	var xa := 280.0
-	var abas_h := _abas(xa, chip.position.x - hw - 120 - xa, 13, 30, true)
+	var abas_h := _abas(xa, xp - 100 - xa, 13, 30, true)
 	_ombros(abas_h, 33, 11, Color(acc, 0.14), acc, a, 22)
 	for e in abas_h:
 		var on: bool = e[0] == m.cat
@@ -543,6 +581,10 @@ func _holo(w: float, h: float, a: float) -> void:
 		_chanfro(b2, 12, Color(acc, 0.06 * a), Color(acc, 0.5 * a), 1.0)
 		_t("Y  OPÇÕES", Vector2(b2.position.x, b2.position.y + 30), 14, Color(Color("cfeff6"), a), true, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
+	# 11/dez: painel de varredura à direita (o lado vazio virou o "scanner" do item em foco)
+	if not it.is_empty():
+		_holo_scanner(Rect2(w - 448, 92, 400, 300), it, acc, txt, mudo, bg, a)
+
 	# fileira de capas
 	var itens := _itens()
 	var cur: int = m._cur_item()
@@ -563,8 +605,9 @@ func _holo(w: float, h: float, a: float) -> void:
 		var r := Rect2(x + 66 - cw / 2.0, base - ch, cw, ch)
 		var ia := a * (0.75 + 0.25 * sel)
 		_capa(itens[j], r, ia)
-		_sumir_baixo(Rect2(r.position.x, r.end.y - 50, r.size.x, 50), Color(0, 0, 0, 0.8 * ia))
-		_t(_fit(_titulo(itens[j]).to_upper(), 13, r.size.x - 20, true), Vector2(r.position.x + 10, r.end.y - 12), 13, Color(txt, ia), true)
+		if _miniatura(itens[j]) != null:   # a caixa gerada já traz o nome; só a capa de verdade ganha legenda
+			_sumir_baixo(Rect2(r.position.x, r.end.y - 50, r.size.x, 50), Color(0, 0, 0, 0.8 * ia))
+			_t(_fit(_titulo(itens[j]).to_upper(), 13, r.size.x - 20, true), Vector2(r.position.x + 10, r.end.y - 12), 13, Color(txt, ia), true)
 		if j == cur:
 			foco = r
 	if foco.size.x > 0:
@@ -581,137 +624,53 @@ func _holo(w: float, h: float, a: float) -> void:
 	_dicas(w - 48, h - 8, 11, Color(mudo, 1.0), Color(acc, 1.0), a, true)
 
 
-# ---------------------------------------------------------------- 3. ÓRBITA: anel orbital
-
-func _orbita(w: float, h: float, a: float) -> void:
-	var bg := Color("07061a")
-	var txt := Color("eef0ff")
-	var mudo := Color("c3c5e0")
-	var acc: Color = m.accent
-	var acc2 := Color("8b5cf6")
-	_fundo(bg, a)
-	var inf := _info()
-	var it: Dictionary = inf["it"]
-	var ar := Rect2(w * 0.34, 0, w * 0.66, h)
-	var s := _arte(ar, a, 0.55)
-	if not it.is_empty():
-		m._glow(Vector2(w * 0.70, h * 0.42), 460.0, Color(_cor_item(it).lightened(0.1), 0.35 * (1.0 - s * 0.5) * a))
-	_sumir_esq(Rect2(ar.position.x, 0, 300, h), Color(bg, a))
-	_sumir_baixo(Rect2(ar.position.x, h * 0.55, ar.size.x, h * 0.45), Color(bg, 0.9 * a))
-	# anéis
-	var c := Vector2(-200, h / 2.0)
-	m.draw_arc(c, 440, -1.4, 1.4, 64, Color(acc2, 0.35 * a), 1.5, true)
-	m.draw_arc(c, 520, -1.2, 1.2, 64, Color(acc, 0.12 * a), 1.0, true)
-	m.draw_arc(c, 360, -1.5, 1.5, 64, Color(acc, 0.08 * a), 1.0, true)
-	# itens no anel
-	var itens := _itens()
-	var cur: int = m._cur_item()
-	var ordem: Array = []
-	for j in itens.size():
-		var off: float = float(j) - m.item_smooth
-		if absf(off) > 4.5:
-			continue
-		ordem.append([absf(off), j, off])
-	ordem.sort_custom(func(x, y): return x[0] > y[0])   # o do meio por último (fica por cima)
-	for e in ordem:
-		var j: int = e[1]
-		var off: float = e[2]
-		var ang := off * 0.34
-		var p := c + Vector2(cos(ang), sin(ang)) * 440.0
-		var sel: float = clampf(1.0 - absf(off), 0.0, 1.0)
-		var rad := lerpf(40.0, 80.0, sel)
-		var ia := a * clampf(1.0 - absf(off) * 0.2, 0.15, 1.0)
-		if j == cur:
-			m._glow(p, rad * 1.9, Color(acc, 0.35 * a))
-		_circulo(itens[j], p, rad, ia)
-		if j == cur:
-			m.draw_arc(p, rad + 4, 0, TAU, 48, Color(bg, a), 3.0, true)
-			m.draw_arc(p, rad + 7, 0, TAU, 48, Color(acc, a), 2.5, true)
-			_sel_rect(Rect2(p - Vector2(rad, rad), Vector2(rad, rad) * 2.0))
-	# topo direito: hora e usuário
-	var av := Vector2(w - 72, 64)
-	m.draw_circle(av, 24, Color(acc, a))
-	m.draw_circle(av, 22, Color(Color("15123a"), a))
-	_t(_quem().substr(0, 1).to_upper(), av + Vector2(-24, 6), 16, Color(txt, a), true, 48, HORIZONTAL_ALIGNMENT_CENTER)
-	var q := _quem()
-	_t(q, Vector2(av.x - 34 - _tw(q, 15, true), 60), 15, Color(txt, a), true)
-	var hr := _hora()
-	var xh := av.x - 34 - maxf(_tw(q, 15, true), 60) - 24
-	m.draw_rect(Rect2(xh, 42, 1, 44), Color(1, 1, 1, 0.15 * a))
-	_t(hr, Vector2(xh - 20 - _tw(hr, 28), 66), 28, Color(txt, a))
-	var dt := _data()
-	_t(dt, Vector2(xh - 20 - _tw(dt, 12), 84), 12, Color(Color("a5a8c8"), a))
-	# ficha
-	var x0 := maxf(480.0, w * 0.375)
-	var larg := minf(w - x0 - 80, 620.0)
-	if not it.is_empty():
-		var tit := str(inf["titulo"])
-		var th := _alto(tit, larg, 54, 2, true)
-		var res := str(inf["resumo"])
-		var rh := _alto(res, larg, 16, 3)
-		var bloco := 30 + 16 + th + 14 + rh + 22 + 52
-		var y := maxf(150.0, h * 0.47 - bloco / 2.0)
-		var px := x0
-		for chip in [[_cat_nome(), acc, 0.14], [str(inf["linha"]).split("  ·  ")[0], acc2, 0.18]]:
-			var ct: String = _fit(str(chip[0]), 12, 260)
-			if ct == "":
-				continue
-			var cw := _tw(ct, 12) + 26
-			_r(Rect2(px, y, cw, 26), Color(chip[1], chip[2] * a), 13)
-			_t(ct, Vector2(px + 13, y + 18), 12, Color(Color(chip[1]).lightened(0.35), a))
-			px += cw + 8
-		y += 26 + 16
-		_multi(tit, Vector2(x0, y + 48), larg, 54, 2, Color(txt, a), true)
-		y += th + 14
-		if res != "":
-			_multi(res, Vector2(x0, y + 16), larg, 16, 3, Color(mudo, a))
-			y += rh + 22
-		var b := Rect2(x0, y, 136, 50)
-		_r(b, Color(acc, a), 25)
-		_t(str(inf["botao"]), Vector2(b.position.x, y + 32), 16, Color(bg, a), true, b.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-		var b2 := Rect2(x0 + 148, y, 136, 50)
-		_r(b2, Color(1, 1, 1, 0.05 * a), 25, Color(1, 1, 1, 0.22 * a), 1)
-		_t("Y  Opções", Vector2(b2.position.x, y + 32), 15, Color(txt, a), false, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	# dock de categorias
-	var dy := h - 78.0
-	var dica := "▲▼ girar a órbita   ◀ ▶ categorias"
-	var dl := w - x0 - _tw(dica, 12) - 100
-	var abas := _abas(x0 + 18, dl - 36, 13, 34, false)
-	if not abas.is_empty():
-		var ini_x: float = abas[0][1] - 18
-		var fim: float = abas[-1][1] + abas[-1][2] + 18
-		_r(Rect2(ini_x, dy, fim - ini_x, 48), Color(1, 1, 1, 0.06 * a), 24, Color(1, 1, 1, 0.10 * a), 1)
-		for e in abas:
-			var on: bool = e[0] == m.cat
-			if on:
-				_r(Rect2(e[1] - 16, dy + 6, e[2] + 32, 36), Color(txt, a), 18)
-			_aba(e, Vector2(e[1], dy + 29), 13, Color(bg if on else mudo, a), on)
-	_t(dica, Vector2(w - 48 - _tw(dica, 12), h - 50), 12, Color(Color("8f92b5"), a))
-
-
-func _circulo(it: Dictionary, c: Vector2, rad: float, a: float) -> void:
-	var n := 40
-	var pts := PackedVector2Array()
-	var uvs := PackedVector2Array()
-	var tex := _miniatura(it)
-	var uv := _uv_cobrir(tex, 1.0) if tex != null else Rect2(0, 0, 1, 1)
-	for i in n:
-		var ang := TAU * i / n
+func _holo_scanner(r: Rect2, it: Dictionary, acc: Color, txt: Color, mudo: Color, bg: Color, a: float) -> void:
+	# moldura chanfrada translúcida, anel girando com a capa no meio e os dados do item em barras
+	var t := 0.0 if m.modo_leve else Time.get_ticks_msec() / 1000.0
+	_chanfro(r, 18, Color(bg, 0.72 * a), Color(acc, 0.45 * a), 1.0)
+	_t("SCAN // " + ("JOGO" if str(it.get("kind", "")) == "game" else "ITEM"), r.position + Vector2(20, 28), 11, Color(acc, a), true)
+	var pisca := 0.5 + 0.5 * sin(t * 4.0)
+	m.draw_circle(Vector2(r.end.x - 26, r.position.y + 24), 4, Color(acc, (0.4 + 0.6 * pisca) * a))
+	# anel
+	var c := Vector2(r.position.x + 92, r.position.y + 128)
+	var rad := 64.0
+	m.draw_arc(c, rad + 10, 0, TAU, 64, Color(acc, 0.15 * a), 1.0, true)
+	for k in 3:
+		var ang := t * (0.8 + k * 0.35) + k * 2.1
+		m.draw_arc(c, rad + 4 + k * 4, ang, ang + 1.1, 24, Color(acc, (0.7 - k * 0.18) * a), 2.0, true)
+	for k in 24:
+		var ang := k * TAU / 24.0
 		var d := Vector2(cos(ang), sin(ang))
-		pts.append(c + d * rad)
-		uvs.append(uv.position + (Vector2(0.5, 0.5) + d * 0.5) * uv.size)
-	if tex != null:
-		_tex_poli(tex, pts, uvs, Color(1, 1, 1, a))
+		m.draw_line(c + d * (rad + 14), c + d * (rad + (20 if k % 6 == 0 else 17)), Color(acc, 0.4 * a), 1.0)
+	var cap := Rect2(c - Vector2(rad * 0.62, rad * 0.82), Vector2(rad * 1.24, rad * 1.64))
+	_capa(it, cap, a)
+	_borda(cap, Color(acc, 0.6 * a), 1.0)
+	# linha de varredura passando pela capa
+	var ys := cap.position.y + fposmod(t * 50.0, cap.size.y)
+	m.draw_rect(Rect2(cap.position.x, ys, cap.size.x, 2), Color(Color("a5f3fc"), 0.55 * a))
+	# dados
+	var linhas: Array = []
+	if str(it.get("kind", "")) == "game":
+		var g: Dictionary = it.get("game", {})
+		var pt: Dictionary = m.playtime.get(str(g.get("id", "")), {})
+		var seg := int(pt.get("seconds", 0))
+		var sistema := str(it.get("sub", "")).split("  ·  ")[0]
+		linhas = [["SISTEMA", sistema, 1.0],
+			["TEMPO JOGADO", m._fmt_time(seg) if seg > 0 else "—", clampf(seg / 36000.0, 0.04, 1.0)],
+			["ÚLTIMA SESSÃO", m._fmt_when(int(pt.get("last", 0))) if pt.has("last") else "nunca", 1.0 if pt.has("last") else 0.04],
+			["FAVORITO", "sim" if bool(it.get("fav", false)) else "não", 1.0 if bool(it.get("fav", false)) else 0.04]]
 	else:
-		var col := _cor_item(it)
-		m.draw_colored_polygon(pts, Color(col.darkened(0.45), a))
-		var g := str(it.get("glyph", ""))
-		if g != "":
-			m._icon(g, c, rad * 0.85, Color(1, 1, 1, 0.9 * a))
-		else:
-			_t(_fit(_titulo(it), 13, rad * 1.6, true), c + Vector2(-rad, 5), 13, Color(1, 1, 1, a), true, rad * 2.0, HORIZONTAL_ALIGNMENT_CENTER)
-	pts.append(pts[0])
-	m.draw_polyline(pts, Color(1, 1, 1, 0.15 * a), 1.0, true)
+		linhas = [["SEÇÃO", _cat_nome(), 1.0], ["TIPO", "captura" if str(it.get("kind", "")) == "shot" else "ação", 1.0]]
+	var x0 := r.position.x + 186
+	var lw := r.end.x - 20 - x0
+	var y := r.position.y + 66
+	for l in linhas:
+		_t(str(l[0]), Vector2(x0, y), 10, Color(mudo, a), true)
+		_t(_fit(str(l[1]), 13, lw), Vector2(x0, y + 18), 13, Color(txt, a), true)
+		m.draw_rect(Rect2(x0, y + 26, lw, 2), Color(acc, 0.15 * a))
+		m.draw_rect(Rect2(x0, y + 26, lw * float(l[2]), 2), Color(acc, 0.8 * a))
+		y += 50
+	_t("ID " + str(hash(_titulo(it)) % 100000).pad_zeros(5), Vector2(r.position.x + 20, r.end.y - 18), 10, Color(mudo, a))
 
 
 # ---------------------------------------------------------------- 4. MOSAICO: painel modular
@@ -731,9 +690,9 @@ func _mosaico(w: float, h: float, a: float) -> void:
 	_r(av, Color(acc, a), 12)
 	_t(_quem().substr(0, 1).to_upper(), Vector2(av.position.x, 52), 16, Color(bg, a), true, 40, HORIZONTAL_ALIGNMENT_CENTER)
 	_t(hr, Vector2(av.position.x - 16 - _tw(hr, 14), 51), 14, Color(mudo, a))
-	var xa := 240.0
-	xa += 26.0
-	var abas_m := _abas(xa, av.position.x - 150 - xa, 14, 34, false)
+	var xp := _pads_hud(av.position.x - 32 - _tw(hr, 14), 46, 13, mudo, acc, a)
+	var xa := 266.0
+	var abas_m := _abas(xa, xp - 90 - xa, 14, 34, false)
 	for e in abas_m:
 		var on: bool = e[0] == m.cat and m.painel_sel < 0
 		if on:
@@ -856,17 +815,29 @@ func _mosaico(w: float, h: float, a: float) -> void:
 		_r(sc.grow(2), Color(0, 0, 0, 0), 22, Color(acc, a), 3)
 	_t("SISTEMA", sc.position + Vector2(20, 30), 12, Color(mudo, a))
 	m._icon("gear", sc.position + Vector2(sc.size.x - 30, 25), 18, Color(mudo, a))
-	var linhas := [["SKYROMS", "conectado" if m.skyroms_present else "ausente", m.skyroms_present],
-		["Temperatura", ("%d °C" % m.temp_c) if m.temp_c >= 0 else "—", false],
-		["Controles", str(m.pads), m.pads > 0]]
-	var sy := sc.position.y + 58
-	for l in linhas:
-		if sy > sc.end.y - 8:
-			break
-		_t(l[0], Vector2(sc.position.x + 20, sy), 14, Color(txt, a))
-		var vw := _tw(str(l[1]), 14)
-		_t(str(l[1]), Vector2(sc.end.x - 20 - vw, sy), 14, Color(acc if l[2] else mudo, a))
-		sy += 26
+	# 11/dez: ícones no lugar dos rótulos: HD do SKYROMS, temperatura e os dois controles (aceso = ligado)
+	var sy := sc.position.y + 66
+	var ix := sc.position.x + 34
+	m._icon("drive", Vector2(ix, sy - 5), 26, Color(acc if m.skyroms_present else mudo, a))
+	_t("conectado" if m.skyroms_present else "sem HD de jogos", Vector2(ix + 26, sy), 14, Color(txt if m.skyroms_present else mudo, a), m.skyroms_present)
+	sy += 34
+	var tc: int = m.temp_c
+	var quente := tc >= 85
+	m._icon("thermo", Vector2(ix, sy - 5), 26, Color(Color("ff8a4a") if quente else (acc if tc >= 0 else mudo), a))
+	_t(("%d °C" % tc) if tc >= 0 else "sem sensor", Vector2(ix + 26, sy), 14, Color(Color("ff8a4a") if quente else (txt if tc >= 0 else mudo), a), tc >= 0)
+	sy += 34
+	if sy < sc.end.y - 6:
+		var px := ix
+		for k in 2:
+			var on: bool = k < m.pads
+			m._icon("pad", Vector2(px, sy - 5), 30, Color(acc, a) if on else Color(mudo, 0.35 * a))
+			px += 26
+			if on and k < m.pad_bats.size():
+				var txt_b := "%d%%" % int(m.pad_bats[k][0])
+				var cor_b := acc if bool(m.pad_bats[k][1]) else (Color("ff8a4a") if int(m.pad_bats[k][0]) <= 15 else txt)
+				_t(txt_b, Vector2(px, sy), 13, Color(cor_b, a), true)   # destaque: carregando; laranja: acabando
+				px += _tw(txt_b, 13, true)
+			px += 22
 
 
 func _cat_por_id(id: String) -> Dictionary:
@@ -902,7 +873,9 @@ func _nevoa(w: float, h: float, a: float) -> void:
 	_t(_quem().substr(0, 1).to_upper(), av + Vector2(-20, 6), 15, Color(tinta, a), true, 40, HORIZONTAL_ALIGNMENT_CENTER)
 	var hr := _hora()
 	_t(hr, Vector2(av.x - 36 - _tw(hr, 14), 61), 14, Color(mudo, a))
-	var larg_nav := minf(w - 660, 720.0)
+	var pl := _pads_larg(13)
+	_pads_hud(av.x - 52 - _tw(hr, 14), 56, 13, mudo, tinta, a)
+	var larg_nav := minf(w - 660 - pl * 2.0, 720.0)
 	var abas := _abas(0, larg_nav - 40, 14, 36, false)
 	if not abas.is_empty():
 		var fim: float = abas[-1][1] + abas[-1][2]
@@ -972,6 +945,7 @@ func _terminal(w: float, h: float, a: float) -> void:
 	_t(topo, Vector2(40, 46), 20, Color(claro, a), true)
 	var dir := "[SKYROMS: %s]  %s" % ["OK" if m.skyroms_present else "--", _hora()]
 	_t(dir, Vector2(w - 40 - _tw(dir, 20, true), 46), 20, Color(claro, a), true)
+	_pads_hud(w - 60 - _tw(dir, 20, true), 39, 14, claro, claro, a)
 	m.draw_dashed_line(Vector2(40, 64), Vector2(w - 40, 64), Color(verde, 0.4 * a), 1.0, 4.0)
 	# painel da lista
 	var lp := Rect2(40, 92, 400, h - 160)
@@ -1049,110 +1023,6 @@ func _terminal(w: float, h: float, a: float) -> void:
 			vy += 4.0
 
 
-# ---------------------------------------------------------------- 7. PÔSTER: brutalista
-
-func _poster(w: float, h: float, a: float) -> void:
-	var papel := Color("f2ede4")
-	var tinta := Color("111111")
-	var verm: Color = m.accent
-	var amar := Color("ffd400")
-	_fundo(papel, a)
-	var p := 24.0
-	var bw := 4.0
-	var linha_c := Color(tinta, a)
-	# barra de cima
-	var top := Rect2(p, p, w - 2 * p, 56)
-	_borda(top, linha_c, bw)
-	var logo_w := _tw("SKYSTATION", 20, true) + 44
-	_r(Rect2(top.position, Vector2(logo_w, top.size.y)), linha_c)
-	_t("SKYSTATION", top.position + Vector2(22, 36), 20, Color(papel, a), true)
-	var dir := "%s ● %s" % [_quem().to_upper(), _hora()]
-	var dw := _tw(dir, 14, true) + 44
-	m.draw_rect(Rect2(top.end.x - dw, top.position.y, bw, top.size.y), linha_c)
-	_t(dir, Vector2(top.end.x - dw + 22, top.position.y + 35), 14, Color(tinta, a), true)
-	var xa := top.position.x + logo_w + 22 + 52
-	var abas_p := _abas(xa, top.end.x - dw - xa - 22 - 52, 14, 44, true, true)
-	_ombros(abas_p, top.get_center().y, 12, Color(tinta), papel, a, 34)
-	for e in abas_p:
-		var on: bool = e[0] == m.cat
-		var cx: float = e[1] - 22
-		if on:
-			_r(Rect2(cx, top.position.y, e[2] + 44, top.size.y), Color(amar, a))
-		m.draw_rect(Rect2(cx + e[2] + 44, top.position.y, bw, top.size.y), linha_c)
-		_aba(e, Vector2(e[1], top.position.y + 35), 14, Color(tinta, a), true)
-	if not abas_p.is_empty():
-		m.draw_rect(Rect2(abas_p[0][1] - 22 - bw, top.position.y, bw, top.size.y), linha_c)
-	# faixa do meio
-	var baixo_h := 190.0
-	var meio := Rect2(p, top.end.y, w - 2 * p, h - p - baixo_h - top.end.y)
-	var col_l := 300.0
-	var col_r := 300.0
-	var inf := _info()
-	var it: Dictionary = inf["it"]
-	var esq := Rect2(meio.position, Vector2(col_l, meio.size.y))
-	var cen := Rect2(meio.position.x + col_l, meio.position.y, meio.size.x - col_l - col_r, meio.size.y)
-	var dirr := Rect2(cen.end.x, meio.position.y, col_r, meio.size.y)
-	_borda(meio, linha_c, bw)
-	m.draw_rect(Rect2(cen.position.x - bw / 2, meio.position.y, bw, meio.size.y), linha_c)
-	m.draw_rect(Rect2(dirr.position.x - bw / 2, meio.position.y, bw, meio.size.y), linha_c)
-	var cur: int = m._cur_item()
-	_t("%02d" % (cur + 1), esq.position + Vector2(20, 112), 110, Color(verm, a), true)
-	var meta := str(inf["linha"]).to_upper().replace("  ·  ", "\n")
-	_multi(meta, Vector2(esq.position.x + 22, esq.end.y - 24 - _alto(meta, col_l - 44, 14, 5, true) + 14), col_l - 44, 14, 5, Color(tinta, a), true)
-	# centro: arte ou o "cartaz" gerado
-	var arte := cen.grow(-bw / 2)
-	var cor := _cor_item(it) if not it.is_empty() else verm
-	m.draw_rect(arte, Color(verm, a))
-	var s := _arte(arte, a, 1.0)
-	if s < 1.0:
-		var k := (1.0 - s) * a
-		m.draw_circle(arte.position + Vector2(arte.size.x * 0.7, arte.size.y * 0.32), arte.size.y * 0.22, Color(amar, k))
-		m.draw_colored_polygon(PackedVector2Array([Vector2(arte.position.x, arte.end.y),
-			arte.position + Vector2(arte.size.x * 0.25, arte.size.y * 0.52), arte.position + Vector2(arte.size.x * 0.43, arte.size.y * 0.76),
-			arte.position + Vector2(arte.size.x * 0.63, arte.size.y * 0.40), arte.position + Vector2(arte.size.x * 0.83, arte.size.y * 0.68),
-			Vector2(arte.end.x, arte.position.y + arte.size.y * 0.52), arte.end]), Color(cor.darkened(0.8), k))
-	if not it.is_empty():
-		var tit := str(inf["titulo"]).to_upper()
-		var fs := 66 if _tw(tit, 66, true) < arte.size.x * 1.8 else 46
-		var th := _alto(tit, arte.size.x - 48, fs, 2, true)
-		_multi(tit, Vector2(arte.position.x + 24, arte.end.y - 20 - th + fs * 0.9), arte.size.x - 48, fs, 2, Color(papel, a), true)
-		_sel_rect(arte)
-	# direita: resumo e botões
-	if not it.is_empty():
-		var res := str(inf["resumo"])
-		if res != "":
-			_multi(res, dirr.position + Vector2(22, 38), col_r - 44, 16, 7, Color(tinta, a))
-		var b2 := Rect2(dirr.position.x + 22, dirr.end.y - 22 - 46, col_r - 44, 46)
-		_r(b2, Color(papel, a))
-		_borda(b2, linha_c, bw)
-		_t("Y  OPÇÕES", Vector2(b2.position.x, b2.position.y + 30), 15, Color(tinta, a), true, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-		var b := Rect2(b2.position.x, b2.position.y - 16 - 62, b2.size.x - 6, 62)
-		_r(Rect2(b.position + Vector2(6, 6), b.size), linha_c)
-		_r(b, Color(amar, a))
-		_borda(b, linha_c, bw)
-		_t(str(inf["botao"]).to_upper() + " →", Vector2(b.position.x, b.position.y + 41), 24, Color(tinta, a), true, b.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	# faixa de baixo: os itens em células numeradas
-	var fx := Rect2(p, meio.end.y, w - 2 * p, baixo_h - bw)
-	_borda(fx, linha_c, bw)
-	var itens := _itens()
-	var n := 6
-	var cw := fx.size.x / n
-	var ini := int(round(_janela(itens.size(), n, 1)))
-	for k in n:
-		var j := ini + k
-		var r := Rect2(fx.position.x + k * cw, fx.position.y, cw, fx.size.y)
-		if k > 0:
-			m.draw_rect(Rect2(r.position.x - bw / 2, r.position.y, bw, r.size.y), linha_c)
-		if j >= itens.size():
-			continue
-		var on := j == cur
-		if on:
-			m.draw_rect(r.grow(-bw / 2), linha_c)
-		var ct := amar if on else tinta
-		_t("%02d" % (j + 1), r.position + Vector2(16, 44), 30, Color(ct, a), true)
-		_multi(_titulo(itens[j]).to_upper(), Vector2(r.position.x + 16, r.end.y - 18 - _alto(_titulo(itens[j]).to_upper(), cw - 32, 14, 2, true) + 14), cw - 32, 14, 2, Color(ct if on else tinta, a), true)
-
-
 # ---------------------------------------------------------------- 8. NEON: arcade 3D
 
 func _neon(w: float, h: float, a: float) -> void:
@@ -1184,8 +1054,9 @@ func _neon(w: float, h: float, a: float) -> void:
 	_t("SKY·STATION", Vector2(48, 50), 22, Color(ciano, a), true)
 	var dir := "P1 · %s · %s" % [_quem().to_upper(), _hora()]
 	_t(dir, Vector2(w - 48 - _tw(dir, 14), 49), 14, Color(mudo, a))
+	var xp := _pads_hud(w - 64 - _tw(dir, 14), 44, 12, mudo, ciano, a)
 	var xa := 260.0
-	var abas_ne := _abas(xa, w - xa - _tw(dir, 14) - 160, 14, 26, true)
+	var abas_ne := _abas(xa, xp - xa - 100, 14, 26, true)
 	_ombros(abas_ne, 44, 11, Color(ciano, 0.16), ciano, a, 16)
 	for e in abas_ne:
 		var on: bool = e[0] == m.cat

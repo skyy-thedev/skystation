@@ -3,6 +3,8 @@ extends SceneTree
 ## estilo[:categoria[:entrada do painel do Mosaico]]. Põe PC e SkyStore de mentira para mostrar os ícones.
 ##   cp console/tests/launcher/capturas.gd console/launcher/zz_cap.gd
 ##   CAP_DIR=/tmp/fotos CAP_ESTILOS="neon:ps2,mosaico:ps2:0" xvfb-run -a godot --path console/launcher --script res://zz_cap.gd
+## CAP_STATUS=1 finge 2 controles com bateria, temperatura e o HD de jogos. As prévias da aba Temas
+## (console/launcher/previas/<estilo>.webp, 960x540) saem daqui, com CAP_ESTILOS="nevoa:ps2,cinema:ps2,…".
 var m
 var f := 0
 var fila: Array = []
@@ -40,6 +42,11 @@ func _process(_d: float) -> bool:
 					m.cat_smooth = float(i)
 		if p.size() > 2:
 			m.painel_sel = int(p[2])
+	if OS.get_environment("CAP_STATUS") != "":   # controles, bateria e sensores de mentira
+		m.pads = 2
+		m.pad_bats = [[72, true], [14, false]]
+		m.temp_c = 54
+		m.skyroms_present = true
 	if fase == 45:
 		root.get_texture().get_image().save_png(OS.get_environment("CAP_DIR") + "/" + spec.replace(":", "_") + ".png")
 	return false

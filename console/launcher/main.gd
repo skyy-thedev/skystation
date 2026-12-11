@@ -423,6 +423,8 @@ func _ready() -> void:
 	if not THEME_ORDER.has(theme_key):
 		theme_key = "auto"
 	estilo = _read_text(conf_dir + "/estilo", Estilos.PADRAO).strip_edges()
+	if estilo == "linha":
+		estilo = "cinema"   # 11/dez: o Linha virou o Cinema (o Pôster saiu e cai no padrão)
 	if not Estilos.LISTA.has(estilo):
 		estilo = Estilos.PADRAO
 	cor_key = _read_text(conf_dir + "/cor", "").strip_edges()
@@ -1039,14 +1041,16 @@ func _on_fichas(r: Dictionary) -> void:
 	fichas_at = t + (5.0 if int(r.get("tentadas", 0)) >= 40 else 1800.0)   # mais na fila? continua já
 
 
-func _load_art(path: String) -> Texture2D:
+func _load_art(path: String, larg_max: int = 960) -> Texture2D:
 	if not FileAccess.file_exists(path):
 		return null
 	var img := Image.load_from_file(path)
 	if img == null or img.is_empty():
 		return null
-	if img.get_width() > 960:   # fundo: menor e um pouco macio de propósito (pesa menos e parece desfocado)
-		img.resize(960, int(img.get_height() * 960.0 / img.get_width()), Image.INTERPOLATE_BILINEAR)
+	# fundo: menor e um pouco macio de propósito (pesa menos e parece desfocado). Jogos de PC e prévias de
+	# tema pedem mais (11/dez: a arte de PC ficava borrada).
+	if img.get_width() > larg_max:
+		img.resize(larg_max, int(img.get_height() * float(larg_max) / img.get_width()), Image.INTERPOLATE_BILINEAR)
 	return ImageTexture.create_from_image(img)
 
 
@@ -1056,17 +1060,22 @@ func _tick_art(delta: float) -> void:
 	if not it.is_empty() and it.get("kind", "") == "game" and not panel_open and not notif_open \
 			and storage_data.is_empty() and not recv_open and not viewer_open:
 		gid = str(it["game"]["id"])
+	elif not it.is_empty() and str(it.get("previa", "")) != "" and not panel_open:
+		gid = "previa:" + str(it["previa"])   # 11/dez: prévia do estilo na aba Temas
 	if gid != hover_id:
 		hover_id = gid
 		hover_t = 0.0
 	else:
 		hover_t += delta
-	var want: bool = gid != "" and hover_t >= ARTE_ESPERA
+	var want: bool = gid != "" and (hover_t >= ARTE_ESPERA or gid.begins_with("previa:"))
 	if want and art_for != gid:
-		var f := _ficha(it["game"])
+		var f := {} if gid.begins_with("previa:") else _ficha(it["game"])
 		var tex: Texture2D = null
-		if f.has("arte") and f["arte"] != null:
-			tex = _load_art(fichas_dir + str(f["arte"]))
+		if gid.begins_with("previa:"):
+			tex = _load_art(str(it["previa"]), 1280)
+		elif f.has("arte") and f["arte"] != null:
+			var pc := str(it["game"].get("type", "")) == "windows"
+			tex = _load_art(fichas_dir + str(f["arte"]), 1920 if pc else 960)
 		art_is_cover = tex == null
 		if tex == null:
 			tex = it["cover"]   # sem arte larga: a própria capa, bem escurecida, faz o papel
@@ -1076,7 +1085,7 @@ func _tick_art(delta: float) -> void:
 		art_a = 0.0
 		art_for = gid
 		ficha_on = f
-		ficha_on_game = it["game"]
+		ficha_on_game = it.get("game", {})
 	var on: bool = want and art_for == gid
 	art_a = move_toward(art_a, 1.0 if on else 0.0, delta * 1.6)
 	art_prev_a = move_toward(art_prev_a, 0.0, delta * 2.4)
@@ -2724,11 +2733,31 @@ func _temas_itens() -> Array:
 	for k in Estilos.LISTA:
 		var sub := ("Em uso  ·  " if k == estilo else "") + ("Recomendado  ·  " if k == Estilos.PADRAO else "") + str(Estilos.DESCR[k])
 		var cor: Color = Estilos.DESTAQUE.get(k, Color("4fd1ff"))
-		o.append(_act("Estilo " + str(Estilos.NOMES[k]) + ("  ✓" if k == estilo else ""), sub, "estilo:" + k, "palette", cor))
+		var item := _act("Estilo " + str(Estilos.NOMES[k]) + ("  ✓" if k == estilo else ""), sub, "estilo:" + k, "palette", cor)
+		# 11/dez: a captura de como o estilo fica, como capa e como fundo quando o item está em foco
+		var previa := ProjectSettings.globalize_path("res://previas/" + k + ".webp")
+		if FileAccess.file_exists(previa):
+			item["previa"] = previa
+			item["cover"] = _previa_capa(k, previa)
+		o.append(item)
 	o.append(_act("Cor de destaque", _cor_txt(), "cor", "palette"))
 	o.append(_act("Papel de parede", _fundo_txt(), "wallpaper", "palette"))
 	o.append(_act("Cores do estilo clássico", _theme_name(), "theme", "palette"))
 	return o
+
+
+var previa_capas: Dictionary = {}
+
+
+func _previa_capa(k: String, path: String) -> Texture2D:
+	if not previa_capas.has(k):
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			img.resize(480, int(img.get_height() * 480.0 / img.get_width()), Image.INTERPOLATE_BILINEAR)
+			previa_capas[k] = ImageTexture.create_from_image(img)
+		else:
+			previa_capas[k] = null
+	return previa_capas[k]
 
 
 func _set_estilo(k: String) -> void:
@@ -2992,7 +3021,16 @@ func _read_power() -> void:
 	var was := on_battery
 	on_battery = bat_cap >= 0 and (ac == 0 or (ac < 0 and not bat_charging))
 	temp_c = -1
-	var tz := DirAccess.open("/sys/class/thermal")
+	# 11/dez: primeiro o sensor do processador (k10temp/zenpower no AMD, coretemp no Intel), como o
+	# sky-sysmon; muitos PCs AMD não têm a zona térmica "x86_pkg_temp" e a temperatura ficava "—"
+	var hw := DirAccess.open("/sys/class/hwmon")
+	if hw != null:
+		for d in hw.get_directories():
+			if _read_text("/sys/class/hwmon/%s/name" % d, "").strip_edges() in ["k10temp", "coretemp", "zenpower"]:
+				var v := _read_text("/sys/class/hwmon/%s/temp1_input" % d, "").strip_edges()
+				if v.is_valid_int():
+					temp_c = maxi(temp_c, v.to_int() / 1000)
+	var tz := DirAccess.open("/sys/class/thermal") if temp_c < 0 else null
 	if tz != null:
 		for z in tz.get_directories():
 			if _read_text("/sys/class/thermal/%s/type" % z, "") in ["x86_pkg_temp", "acpitz"]:

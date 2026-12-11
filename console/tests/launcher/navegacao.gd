@@ -48,10 +48,10 @@ func _process(_d: float) -> bool:
 	m.painel_sel = p.size() - 1
 	m._activate()
 	_ok(m.painel_sel == -1 and m.cats[m.cat]["id"] == "sistema", "mosaico: A em Sistema abre a categoria Sistema")
-	m.estilo = "linha"
+	m.estilo = "terminal"
 	m.cat = c0
 	m._move(Vector2i(1, 0))
-	_ok(m.cat == c0 + 1, "linha: ◀ ▶ continuam trocando de categoria")
+	_ok(m.cat == c0 + 1, "terminal: ◀ ▶ continuam trocando de categoria")
 	print("RESULTADO: tudo certo" if falhas == 0 else "RESULTADO: %d falha(s)" % falhas)
 	quit(0 if falhas == 0 else 1)
 	return true
