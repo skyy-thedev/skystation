@@ -325,6 +325,11 @@ var shots: Array = []            # caminhos das capturas (mais nova primeiro)
 var viewer_open: bool = false
 var viewer_idx: int = 0
 var viewer_tex: Texture2D = null
+var shot_trof: Dictionary = {}   # 11/dez: captura (nome do arquivo) -> troféus ganhos naquela hora
+var trof_open: bool = false      # 11/dez: janela Troféus (nível, estrelas, ranking, fotos)
+var trof_t: float = 0.0
+var trof_sel: int = 0            # foto em foco na faixa de baixo
+var trof_thumbs: Dictionary = {}
 var slider_kind: String = ""     # "", "volume", "brilho"
 var slider_val: int = 0
 var slider_t: float = 0.0
@@ -603,6 +608,7 @@ func _process(delta: float) -> void:
 	panel_t = move_toward(panel_t, 1.0 if panel_open else 0.0, delta * 6.0 * vel)
 	picker_t = move_toward(picker_t, 0.0 if picker.is_empty() else 1.0, delta * 8.0 * vel)
 	notif_t = move_toward(notif_t, 1.0 if notif_open else 0.0, delta * 6.5 * vel)
+	trof_t = move_toward(trof_t, 1.0 if trof_open else 0.0, delta * 6.5 * vel)
 	_tick_store(delta)
 	notif_scroll = lerp(notif_scroll, float(notif_sel), 1.0 if modo_leve else 1.0 - exp(-delta * 12.0))
 
@@ -684,7 +690,8 @@ func _handle_input(delta: float) -> void:
 	if notif_open:
 		_notif_input(delta)
 		return
-	if Input.is_action_just_pressed("sky_notif") and not recv_open and storage_data.is_empty() and not viewer_open:
+	if Input.is_action_just_pressed("sky_notif") and not recv_open and storage_data.is_empty() and not viewer_open \
+			and not trof_open:
 		_open_notifs()
 		return
 	if panel_open == false and not recv_open and storage_data.is_empty():
@@ -694,6 +701,9 @@ func _handle_input(delta: float) -> void:
 		return
 	if viewer_open:
 		_viewer_input()
+		return
+	if trof_open:
+		_trof_input()
 		return
 	if recv_open:
 		recv_poll -= delta
@@ -969,6 +979,9 @@ func _reload_games() -> void:
 				shots.append(home_dir + "/skystation/capturas/" + f)
 	shots.sort()
 	shots.reverse()
+	var stj = JSON.parse_string(_read_text(home_dir + "/skystation/capturas/trofeus.json", "{}"))
+	shot_trof = stj if typeof(stj) == TYPE_DICTIONARY else {}
+	trof_thumbs.clear()
 	games.clear()
 	_check_install()
 	for base in ["/opt/skystation/games", home_dir + "/skystation/games"]:
@@ -1785,6 +1798,10 @@ func _build_cats() -> void:
 		var who := "_".join(parts.slice(0, parts.size() - 1)) if parts.size() > 1 else name
 		var it := {"title": _shot_title(who), "sub": _shot_date(when), "desc": "", "kind": "shot",
 			"path": path, "glyph": "camera", "color": Color(0, 0, 0, 0), "cover": null}
+		var tf := _shot_trofeu(str(path))
+		if tf != "":   # 11/dez: foto tirada sozinha quando o troféu veio
+			it["sub"] = tf + "  ·  " + it["sub"]
+			it["trofeu"] = true
 		c_shots["items"].append(it)
 	# Desligar fica por último: um "A" sem querer ao entrar na categoria não desliga nada.
 	c_power["items"] = [
@@ -1815,8 +1832,17 @@ func _build_cats() -> void:
 	var tl: Array = trophies.get("trofeus", [])
 	if not tl.is_empty():
 		var c_tro := {"id": "trofeus", "title": "Troféus", "icon": "trophy", "items": []}
-		var tier := {"bronze": Color("#cd7f32"), "prata": Color("#c0c8d8"), "ouro": Color("#ffd24a"), "platina": Color("#9fe8ff")}
+		var tier := TROF_CORES
 		tl.sort_custom(func(x, y): return int(x["ganho"]) > int(y["ganho"]))
+		var nv: Dictionary = trophies.get("nivel", {})
+		if not nv.is_empty():   # 11/dez: o nível vem primeiro e abre a janela Troféus
+			var n := int(nv.get("nivel", 1))
+			c_tro["items"].append(_act("Nível %d  %s" % [n, _estrelas_txt(int(nv.get("estrelas", 1)))],
+				"Faixa %s  ·  %d pts, faltam %d para o nível %d  ·  %d de %d troféus  ·  A: ranking e fotos" % [
+					str(TROF_FAIXA_NOME.get(str(nv.get("faixa", "bronze")), "Bronze")), int(nv.get("pontos", 0)),
+					int(nv.get("prox", 0)) - int(nv.get("pontos", 0)), n + 1, int(trophies.get("ganhos", 0)),
+					int(trophies.get("total", 0))], "trofeus_janela", "trophy",
+				TROF_CORES.get(str(nv.get("faixa", "bronze")), WHITE)))
 		for tr in tl:
 			var got := int(tr["ganho"]) > 0
 			var when := ("Conquistado em " + _data_hora(int(tr["ganho"]))) if got else "Bloqueado"
@@ -1824,7 +1850,7 @@ func _build_cats() -> void:
 				when += " em " + str(tr["jogo"])
 			var foto := str(tr.get("foto", ""))
 			var it := _act(str(tr["nome"]), "%s  ·  %s  ·  %s%s" % [str(tr["desc"]), str(tr["nivel"]).capitalize(), when,
-				"  ·  X: ver a foto" if foto != "" else ""], "trofeu_foto" if foto != "" else "", "trophy",
+				"  ·  A: ver a foto" if foto != "" else ""], "trofeu_foto" if foto != "" else "", "trophy",
 				tier.get(str(tr["nivel"]), WHITE) if got else Color(1, 1, 1, 0.25))
 			it["path"] = foto
 			c_tro["items"].append(it)
@@ -2041,11 +2067,10 @@ func _activate() -> void:
 		return
 	match action:
 		"trofeu_foto":
-			var img := Image.load_from_file(str(_cur().get("path", "")))
-			if img != null and not img.is_empty():
-				viewer_idx = -1
-				viewer_tex = ImageTexture.create_from_image(img)
-				viewer_open = true
+			_trof_ver_foto(str(_cur().get("path", "")))
+			return
+		"trofeus_janela":
+			_trof_abrir()
 			return
 		"theme", "fps", "hwprofile", "sounds", "music", "boot_sound", "tv", "touchpad", "wake_pad", "modo_leve", "estilo", "cor":
 			_abrir_seletor(action, false)
@@ -3879,6 +3904,243 @@ func _viewer_input() -> void:
 		_play("back")
 
 
+# ---------------------------------------------------------------- troféus: nível, ranking e fotos (11/dez)
+
+const TROF_CORES := {"bronze": Color("#cd7f32"), "prata": Color("#c0c8d8"), "ouro": Color("#ffd24a"),
+	"platina": Color("#9fe8ff"), "lenda": Color("#ff8ad8")}
+const TROF_FAIXA_NOME := {"bronze": "Bronze", "prata": "Prata", "ouro": "Ouro", "platina": "Platina", "lenda": "Lenda"}
+
+
+func _estrelas_txt(n: int) -> String:
+	return "★".repeat(clampi(n, 0, 5)) + "☆".repeat(5 - clampi(n, 0, 5))
+
+
+func _shot_trofeu(path: String) -> String:
+	# "Troféu de ouro: Veterano" (+ "e mais 1") quando a captura foi tirada sozinha num troféu
+	var l = shot_trof.get(path.get_file(), [])
+	if typeof(l) != TYPE_ARRAY or l.is_empty() or typeof(l[0]) != TYPE_DICTIONARY:
+		return ""
+	var t: Dictionary = l[0]
+	var quem := str(t.get("jogador", ""))
+	return "%sTroféu de %s: %s%s" % [quem + ": " if quem != "" else "", str(t.get("nivel", "")), str(t.get("nome", "")),
+		"  e mais %d" % (l.size() - 1) if l.size() > 1 else ""]
+
+
+func _trof_fotos() -> Array:
+	# fotos dos troféus, mais nova primeiro: as que estão nas Capturas e as antigas (antes de 11/dez, .jpg)
+	var out: Array = []
+	for pth in shots:
+		var tf := _shot_trofeu(str(pth))
+		if tf != "":
+			out.append({"path": str(pth), "txt": tf})
+	var vistos := {}
+	for o in out:
+		vistos[o["path"]] = true
+	var antigas: Array = []
+	for tr in trophies.get("trofeus", []):
+		var f := str(tr.get("foto", ""))
+		if f != "" and not vistos.has(f) and int(tr.get("ganho", 0)) > 0:
+			vistos[f] = true
+			antigas.append({"path": f, "txt": "Troféu de %s: %s" % [str(tr.get("nivel", "")), str(tr.get("nome", ""))],
+				"t": int(tr.get("ganho", 0))})
+	antigas.sort_custom(func(x, y): return int(x["t"]) > int(y["t"]))
+	return out + antigas
+
+
+func _trof_abrir() -> void:
+	trophies = _sky_json("sky-trofeus", ["listar"])
+	_net_load()
+	trof_sel = 0
+	trof_open = true
+	_play("accept")
+
+
+func _trof_ver_foto(path: String) -> void:
+	var i := shots.find(path)
+	if i >= 0:
+		viewer_idx = i
+		_viewer_load()
+	else:
+		viewer_tex = null
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			viewer_idx = -1
+			viewer_tex = ImageTexture.create_from_image(img)
+	viewer_open = viewer_tex != null
+	if viewer_open:
+		_play("accept")
+
+
+func _trof_input() -> void:
+	var fotos := _trof_fotos()
+	var d := _nav_dir()
+	if d != hold_dir:
+		hold_dir = d
+		if d.x != 0 and fotos.size() > 1:
+			trof_sel = clampi(trof_sel + d.x, 0, fotos.size() - 1)
+			_play("tick")
+	if Input.is_action_just_pressed("sky_accept") and trof_sel < fotos.size():
+		_trof_ver_foto(str(fotos[trof_sel]["path"]))
+	elif Input.is_action_just_pressed("sky_back") or Input.is_action_just_pressed("sky_menu"):
+		trof_open = false
+		_play("back")
+
+
+func _estrela5(c: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for k in 10:
+		var ang := -PI / 2.0 + k * PI / 5.0
+		pts.append(c + Vector2(cos(ang), sin(ang)) * (r if k % 2 == 0 else r * 0.45))
+	draw_colored_polygon(pts, col)
+
+
+func _estrelas(c: Vector2, r: float, n: int, col: Color, a: float) -> void:
+	# 5 estrelas centradas em c; as n primeiras acesas na cor da faixa
+	var passo := r * 2.5
+	for k in 5:
+		var p := c + Vector2((k - 2) * passo, 0)
+		_estrela5(p, r, Color(col, a) if k < n else Color(1, 1, 1, 0.13 * a))
+
+
+func _trof_thumb(path: String) -> Texture2D:
+	if not trof_thumbs.has(path):
+		trof_thumbs[path] = null
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			img.resize(384, int(384.0 * img.get_height() / max(1, img.get_width())), Image.INTERPOLATE_BILINEAR)
+			trof_thumbs[path] = ImageTexture.create_from_image(img)
+	return trof_thumbs[path]
+
+
+func _draw_trof(w: float, h: float) -> void:
+	var e := trof_t * trof_t * (3.0 - 2.0 * trof_t)
+	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.6 * e))
+	var pw := minf(1120.0, w - 100.0)
+	var ph := minf(640.0, h - 80.0)
+	var r := Rect2((w - pw) / 2.0, (h - ph) / 2.0 + 24.0 * (1.0 - e), pw, ph)
+	var fundo_j: Color = (palette[1] as Color).darkened(0.35) if not palette.is_empty() else Color("#0b1020")
+	_rrect(Rect2(r.position + Vector2(0, 8), r.size), Color(0, 0, 0, 0.4 * e), 26)
+	_rrect(r, Color(fundo_j, 0.96 * e), 26, Color(accent, 0.4 * e), 1)
+	var x0 := r.position.x
+	var y0 := r.position.y
+	# cabeçalho
+	_icon("trophy", Vector2(x0 + 52, y0 + 46), 30.0, Color(accent, e))
+	_text("Troféus", Vector2(x0 + 82, y0 + 56), 26, Color(WHITE, e), true)
+	_text("%d de %d conquistados" % [int(trophies.get("ganhos", 0)), int(trophies.get("total", 0))],
+		Vector2(x0, y0 + 56), 16, Color(MUTED, e), false, pw - 40, HORIZONTAL_ALIGNMENT_RIGHT)
+
+	# ---- coluna esquerda: o meu nível
+	var nv: Dictionary = trophies.get("nivel", {})
+	var n := int(nv.get("nivel", 1))
+	var faixa := str(nv.get("faixa", "bronze"))
+	var cor: Color = TROF_CORES.get(faixa, WHITE)
+	var lw := pw * 0.42
+	var cx := x0 + lw / 2.0 + 16.0
+	var cy := y0 + 172.0
+	var rr := 64.0
+	_glow(Vector2(cx, cy), 140.0, Color(cor, 0.35 * e))
+	draw_circle(Vector2(cx, cy), rr, Color(0, 0, 0, 0.35 * e))
+	var pts := float(nv.get("pontos", 0))
+	var base := float(nv.get("base", 0))
+	var prox := maxf(base + 1.0, float(nv.get("prox", 1)))
+	var frac := clampf((pts - base) / (prox - base), 0.0, 1.0)
+	draw_arc(Vector2(cx, cy), rr, 0.0, TAU, 72, Color(1, 1, 1, 0.1 * e), 8.0, true)
+	if frac > 0.0:
+		draw_arc(Vector2(cx, cy), rr, -PI / 2.0, -PI / 2.0 + TAU * frac, 72, Color(cor, e), 8.0, true)
+	_text("NÍVEL", Vector2(cx - 80, cy - 18), 13, Color(MUTED, e), true, 160, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(str(n), Vector2(cx - 80, cy + 28), 48, Color(WHITE, e), true, 160, HORIZONTAL_ALIGNMENT_CENTER)
+	_estrelas(Vector2(cx, cy + rr + 30), 12.0, int(nv.get("estrelas", 1)), cor, e)
+	_text("Faixa " + str(TROF_FAIXA_NOME.get(faixa, "Bronze")), Vector2(cx - lw / 2.0, cy + rr + 70), 19, Color(cor, e), true,
+		lw, HORIZONTAL_ALIGNMENT_CENTER)
+	_text("%d pts  ·  faltam %d para o nível %d" % [int(pts), int(prox - pts), n + 1], Vector2(cx - lw / 2.0, cy + rr + 94),
+		15, Color(MUTED, e), false, lw, HORIZONTAL_ALIGNMENT_CENTER)
+	# contagem por metal
+	var cont: Dictionary = nv.get("contagem", {})
+	var metais := ["platina", "ouro", "prata", "bronze"]
+	var mw := 74.0
+	var mx := cx - mw * 2.0
+	for k in metais.size():
+		var mc := Vector2(mx + mw * k + mw / 2.0, cy + rr + 128)
+		_icon("trophy", mc, 20.0, Color(TROF_CORES[metais[k]], e))
+		_text(str(int(cont.get(metais[k], 0))), Vector2(mc.x - 30, mc.y + 30), 17, Color(WHITE, e), true, 60,
+			HORIZONTAL_ALIGNMENT_CENTER)
+
+	# ---- coluna direita: ranking entre amigos
+	var rx := x0 + lw + 40.0
+	var rw := pw - lw - 72.0
+	var ry := y0 + 104.0
+	_text("RANKING ENTRE AMIGOS", Vector2(rx, ry), 14, Color(MUTED, e), true)
+	var rk: Array = net.get("ranking", []) if typeof(net.get("ranking", [])) == TYPE_ARRAY else []
+	if rk.is_empty():
+		rk = [{"apelido": profile_name if profile_name != "" else "Você", "eu": true, "posicao": 1, "nivel": n,
+			"estrelas": int(nv.get("estrelas", 1)), "faixa": faixa, "pontos": int(pts), "avatar": ""}]
+	var linhas := mini(rk.size(), 5)
+	var eu_i := -1
+	for k in rk.size():
+		if typeof(rk[k]) == TYPE_DICTIONARY and bool(rk[k].get("eu", false)):
+			eu_i = k
+	var mostra: Array = rk.slice(0, linhas)
+	if eu_i >= linhas:   # fora do top 5: a minha linha aparece no lugar da última
+		mostra[linhas - 1] = rk[eu_i]
+	var lh := 54.0
+	for k in mostra.size():
+		var p = mostra[k]
+		if typeof(p) != TYPE_DICTIONARY:
+			continue
+		var eu := bool(p.get("eu", false))
+		var lr := Rect2(rx, ry + 14.0 + k * lh, rw, lh - 8.0)
+		_rrect(lr, Color(accent, 0.16 * e) if eu else Color(1, 1, 1, 0.04 * e), 12,
+			Color(accent, 0.5 * e) if eu else Color(0, 0, 0, 0), 1)
+		var pc: Color = TROF_CORES.get(str(p.get("faixa", "bronze")), WHITE)
+		var pos := int(p.get("posicao", k + 1))
+		_text("%dº" % pos, Vector2(lr.position.x + 10, lr.position.y + 30), 18,
+			Color(Color("#ffd24a") if pos == 1 else MUTED, e), true, 40, HORIZONTAL_ALIGNMENT_CENTER)
+		var av := _nulo(p.get("avatar"))
+		var ac := Vector2(lr.position.x + 76, lr.position.y + lr.size.y / 2.0)
+		draw_circle(ac, 18.0, Color(Color.from_string(_nulo(p.get("cor")), accent), 0.25 * e))
+		if av != "" and _avatar_tex(av) != null:
+			_icon("avatar:" + av, ac, 34.0, Color(1, 1, 1, e))
+		else:
+			_icon("friends", ac, 22.0, Color(WHITE, 0.8 * e))
+		var nome := ("Você" if eu else "") if _apelido(p) == "" else _apelido(p) + ("  (você)" if eu else "")
+		_text(nome, Vector2(lr.position.x + 106, lr.position.y + 22), 17, Color(WHITE, e), eu, rw - 300)
+		_text("%d pts" % int(p.get("pontos", 0)), Vector2(lr.position.x + 106, lr.position.y + 40), 13, Color(DIM, e))
+		_text("Nv %d" % int(p.get("nivel", 1)), Vector2(lr.end.x - 190, lr.position.y + 30), 17, Color(WHITE, e), true)
+		_estrelas(Vector2(lr.end.x - 70, lr.position.y + lr.size.y / 2.0), 7.0, int(p.get("estrelas", 1)), pc, e)
+	if net.get("ranking", []) is Array and (net.get("ranking", []) as Array).size() <= 1:
+		var dica := "Adicione amigos na SkyNetwork para comparar níveis." if net.get("online", false) \
+			else "Entre na SkyNetwork para ver o ranking com os amigos."
+		_text(dica, Vector2(rx, ry + 14.0 + mostra.size() * lh + 22.0), 14, Color(DIM, e), false, rw)
+
+	# ---- faixa de baixo: as fotos dos troféus
+	var fy := y0 + ph - 196.0
+	_text("MOMENTOS DOS TROFÉUS", Vector2(x0 + 40, fy), 14, Color(MUTED, e), true)
+	var fotos := _trof_fotos()
+	if fotos.is_empty():
+		_text("Quando um troféu vier durante o jogo, a tela daquela hora fica guardada aqui e nas Capturas.",
+			Vector2(x0 + 40, fy + 60), 16, Color(DIM, e), false, pw - 80)
+	else:
+		var tw := 192.0
+		var th := 108.0
+		var gap := 16.0
+		var cabe := int((pw - 80.0 + gap) / (tw + gap))
+		var ini := clampi(trof_sel - cabe + 1, 0, maxi(0, fotos.size() - cabe))
+		for k in range(ini, mini(fotos.size(), ini + cabe)):
+			var tr := Rect2(x0 + 40 + (k - ini) * (tw + gap), fy + 16, tw, th)
+			var sel := k == trof_sel
+			var tex := _trof_thumb(str(fotos[k]["path"]))
+			_rrect(tr.grow(2), Color(0, 0, 0, 0.5 * e), 10)
+			if tex != null:
+				_draw_cover(tex, tr, e)
+			_rrect(tr, Color(0, 0, 0, 0), 9, Color(accent, e) if sel else Color(1, 1, 1, 0.2 * e), 3 if sel else 1)
+			_icon("trophy", tr.position + Vector2(18, 18), 16.0, Color("#ffd24a", e))
+		if trof_sel < fotos.size():
+			_text(str(fotos[trof_sel]["txt"]), Vector2(x0 + 40, fy + th + 46), 16, Color(WHITE, e), true, pw - 80)
+	# botões
+	var dicas := "◀ ▶  fotos      A  ver em tela cheia      B  fechar" if not fotos.is_empty() else "B  fechar"
+	_text(dicas, Vector2(x0, y0 + ph - 22), 14, Color(DIM, e), false, pw - 40, HORIZONTAL_ALIGNMENT_RIGHT)
+
+
 # ---------------------------------------------------------------- sons (sintetizados)
 
 func _make_sounds() -> void:
@@ -4101,6 +4363,8 @@ func _draw() -> void:
 				_draw_picker(w, h)
 		if store_t > 0.0:
 			_draw_store(w, h, a)
+		if trof_t > 0.0:
+			_draw_trof(w, h)
 	if notif_t > 0.0:
 		_draw_notifs(w, h)
 	if toast_t > 0.0 and not notif_open:
@@ -4362,6 +4626,13 @@ func _draw_viewer(w: float, h: float) -> void:
 	var parts := name.split("_")
 	var info := "%s  ·  %s   (%d de %d)" % [_shot_title("_".join(parts.slice(0, maxi(1, parts.size() - 1)))),
 		_shot_date(parts[-1]), viewer_idx + 1, shots.size()]
+	if viewer_idx >= 0 and viewer_idx < shots.size():
+		var tf := _shot_trofeu(str(shots[viewer_idx]))
+		if tf != "":
+			_icon("trophy", Vector2(w / 2.0, h - 62), 22.0, Color("#ffd24a"))
+			info = tf + "  ·  " + info
+	elif viewer_idx < 0:
+		info = "Foto do troféu"
 	_text(info, Vector2(0, h - 26), 16, MUTED, false, w, HORIZONTAL_ALIGNMENT_CENTER)
 	_text("◀ ▶  anterior / próxima      B  voltar      Y (na lista)  apagar", Vector2(0, 34), 14, DIM, false, w,
 		HORIZONTAL_ALIGNMENT_CENTER)

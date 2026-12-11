@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """SkyStation: troféus do perfil atual (Fase 6.3), calculados pelo tempo de jogo (saves/tempo.json).
 
-    sky-trofeus listar      {"ganhos": 3, "total": 17, "trofeus": [{"id","nome","desc","nivel","ganho"}]}
+    sky-trofeus listar      {"ganhos": 3, "total": 17, "trofeus": [{"id","nome","desc","nivel","ganho"}],
+                             "nivel": {"nivel","pontos","base","prox","faixa","estrelas","contagem"}}
+    sky-trofeus nivel <pontos>   só a conta do nível (teste)
     sky-trofeus conferir    marca os recém-conquistados, avisa na tela e toca o som (o sky-run chama
                             a cada minuto durante a partida e de novo no fim; Fase 8.0)
 
@@ -137,9 +139,22 @@ def fotos():
         return {}
 
 
+CAPTURAS = os.path.join(HOME, "skystation/capturas")
+TROF_CAPTURAS = os.path.join(CAPTURAS, "trofeus.json")   # captura -> troféus que vieram naquela hora
+
+
+def _gravar_json(path, d):
+    with open(path + ".tmp", "w") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+
+
 def tirar_foto(ids):
     """13.46: como no PS, a tela do momento em que o troféu veio (durante o jogo). grim captura a tela do
-    compositor (cage); com o jogo fechado ou sem grim, o troféu fica sem foto. Guarda o jogo e a hora."""
+    compositor (cage); com o jogo fechado ou sem grim, o troféu fica sem foto. Guarda o jogo e a hora.
+    11/dez: a foto vai direto para as Capturas (<jogo>_<data>.png, como o Home → Salvar captura), então
+    aparece na galeria, na Central web e dá para publicar na SkyNetwork; capturas/trofeus.json diz de
+    qual troféu ela é."""
     pid_f = os.path.join(RUN, "game.pid")
     try:
         pid = int(open(pid_f).read().strip())
@@ -148,24 +163,60 @@ def tirar_foto(ids):
         return
     if not shutil.which("grim"):
         return
-    os.makedirs(FOTOS, exist_ok=True)
-    base = os.path.join(FOTOS, f"{ids[0]}-{int(time.time())}")
     try:
-        subprocess.run(["grim", "-t", "jpeg", "-q", "85", base + ".jpg"], timeout=5, capture_output=True)
+        gid = open(os.path.join(RUN, "game.id")).read().strip()
+    except OSError:
+        gid = ""
+    gid = gid.replace("/", "-").replace(" ", "-") or "jogo"   # igual ao Home → Salvar captura
+    os.makedirs(CAPTURAS, exist_ok=True)
+    arq = os.path.join(CAPTURAS, f"{gid}_{time.strftime('%Y%m%d-%H%M%S')}.png")
+    try:   # -l 1: compressão rápida, para não travar o jogo
+        subprocess.run(["grim", "-t", "png", "-l", "1", arq], timeout=5, capture_output=True)
     except (OSError, subprocess.SubprocessError):
         return
-    if not os.path.exists(base + ".jpg"):
+    if not os.path.exists(arq):
         return
     try:
         jogo = open(os.path.join(RUN, "game.title")).read().strip()
     except OSError:
         jogo = ""
+    agora = int(time.time())
+    os.makedirs(FOTOS, exist_ok=True)
     d = fotos()
     for i in ids:
-        d[i] = {"foto": base + ".jpg", "jogo": jogo, "t": int(time.time())}
-    with open(os.path.join(FOTOS, "fotos.json.tmp"), "w") as f:
-        json.dump(d, f, ensure_ascii=False)
-    os.replace(os.path.join(FOTOS, "fotos.json.tmp"), os.path.join(FOTOS, "fotos.json"))
+        d[i] = {"foto": arq, "jogo": jogo, "t": agora}
+    _gravar_json(os.path.join(FOTOS, "fotos.json"), d)
+    try:
+        with open(TROF_CAPTURAS) as f:
+            tc = json.load(f)
+        tc = tc if isinstance(tc, dict) else {}
+    except (OSError, ValueError):
+        tc = {}
+    info = {i: (n, lv) for i, n, _, lv, _ in TROFEUS}
+    tc[os.path.basename(arq)] = [{"id": i, "nome": info[i][0], "nivel": info[i][1], "jogador": JOGADOR}
+                                 for i in ids if i in info]
+    _gravar_json(TROF_CAPTURAS, tc)
+
+
+# Nível (11/dez): cada troféu vale pontos pelo metal; o nível sobe a cada faixa de pontos (cada vez um pouco
+# maior). A cada 5 níveis o metal da estrela muda (Bronze, Prata, Ouro, Platina, Lenda) e dentro dele as
+# 5 estrelas vão acendendo. O servidor faz a mesma conta (server/src/lib/nivel.ts) para o ranking.
+PONTOS = {"bronze": 10, "prata": 25, "ouro": 50, "platina": 100}
+FAIXAS = ["bronze", "prata", "ouro", "platina", "lenda"]
+
+
+def passo(n):
+    """Pontos para ir do nível n ao n+1."""
+    return 15 + 5 * (n - 1)
+
+
+def nivel(pontos):
+    n, base = 1, 0
+    while pontos >= base + passo(n):
+        base += passo(n)
+        n += 1
+    return {"nivel": n, "pontos": pontos, "base": base, "prox": base + passo(n),
+            "faixa": FAIXAS[min((n - 1) // 5, len(FAIXAS) - 1)], "estrelas": (n - 1) % 5 + 1}
 
 
 def listar():
@@ -174,8 +225,11 @@ def listar():
     lst = [{"id": i, "nome": n, "desc": d, "nivel": lv, "ganho": int(g.get(i, 0)),
             "foto": (fs.get(i) or {}).get("foto", "") if os.path.exists((fs.get(i) or {}).get("foto", "") or "/-") else "",
             "jogo": (fs.get(i) or {}).get("jogo", "")} for i, n, d, lv, _ in TROFEUS]
+    cont = {k: sum(1 for x in lst if x["ganho"] and x["nivel"] == k) for k in PONTOS}
+    nv = nivel(sum(PONTOS[k] * v for k, v in cont.items()))
+    nv["contagem"] = cont
     return {"ok": True, "ganhos": sum(1 for x in lst if x["ganho"]), "total": len(lst), "trofeus": lst,
-            "convidado": CONVIDADO}
+            "convidado": CONVIDADO, "nivel": nv}
 
 
 def conferir():
@@ -219,7 +273,9 @@ def conferir():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "listar"
-    if cmd == "conferir":
+    if cmd == "nivel":
+        print(json.dumps(nivel(int(sys.argv[2]) if len(sys.argv) > 2 else 0)))
+    elif cmd == "conferir":
         print(json.dumps({"ok": True, "novos": conferir()}, ensure_ascii=False))
     else:
         print(json.dumps(listar(), ensure_ascii=False))

@@ -86,6 +86,17 @@ export default async function Perfil({ params }: Props) {
       <div className="duas">
         <section className="cartao">
           <h2>Troféus · {p.trofeus.total}</h2>
+          <p className="nivel-trofeus" style={{ marginTop: 0 }}>
+            <b>Nível {p.trofeus.nivel.nivel}</b>{" "}
+            <span style={{ color: CORES[p.trofeus.nivel.faixa] ?? "var(--destaque)", letterSpacing: 2 }}>
+              {"★".repeat(p.trofeus.nivel.estrelas)}
+              <span style={{ opacity: 0.25 }}>{"★".repeat(5 - p.trofeus.nivel.estrelas)}</span>
+            </span>{" "}
+            <span className="apagado">
+              {p.trofeus.nivel.pontos} pts · faltam {p.trofeus.nivel.prox - p.trofeus.nivel.pontos} para o nível{" "}
+              {p.trofeus.nivel.nivel + 1}
+            </span>
+          </p>
           <div className="contagem">
             {(["platina", "ouro", "prata", "bronze"] as const).map((t) => (
               <div key={t}>
