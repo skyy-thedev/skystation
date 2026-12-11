@@ -59,6 +59,23 @@ func _process(_d: float) -> bool:
 	_ok(m.sys_grupo == "conect" and str(m._cur().get("title", "")) == "Wi-Fi", "sistema: A em Conectividade abre Wi-Fi, Bluetooth…")
 	m._sys_entrar("")
 	_ok(m.sys_grupo == "" and m._cur_item() == 1, "sistema: sair volta o foco para Conectividade")
+	# 11/dez: consoles dentro de Jogos, por empresa (Sony primeiro, N64 sempre aparece)
+	var na_barra := false
+	for i in m.cats.size():
+		na_barra = na_barra or ["ps1", "ps2", "ps3", "psp", "snes", "n64"].has(str(m.cats[i]["id"]))
+		if m.cats[i]["id"] == "jogos":
+			m.cat = i
+	_ok(not na_barra, "jogos: os consoles saíram da barra de categorias")
+	var raiz: Array = m.cats[m.cat]["items"]
+	var acoes: Array = raiz.map(func(x): return str(x.get("action", "")))
+	_ok(acoes.has("jogos:ps1") and acoes.has("jogos:n64") and acoes.has("jogos:dc"), "jogos: PS1, N64 e Dreamcast estão em Jogos")
+	_ok(acoes.find("jogos:psp") + 1 == acoes.find("jogos:vita"), "jogos: PSP e Vita lado a lado")
+	_ok(acoes.find("jogos:vita") < acoes.find("jogos:snes") and acoes.find("jogos:n64") < acoes.find("jogos:saturn"), "jogos: ordem Sony, Nintendo, Sega")
+	m.item_sel["jogos"] = acoes.find("jogos:n64")
+	m._activate()
+	_ok(m.jogos_sys == "n64" and m.cats[m.cat]["title"] == "N64", "jogos: A em Nintendo 64 abre a lista dele")
+	m._jogos_entrar("")
+	_ok(m.jogos_sys == "" and m._cur_item() == acoes.find("jogos:n64"), "jogos: sair volta o foco para o Nintendo 64")
 	m.estilo = "terminal"
 	m.cat = c0
 	m._move(Vector2i(1, 0))

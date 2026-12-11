@@ -201,9 +201,16 @@ func _capa(it: Dictionary, r: Rect2, a: float, fundo_acao: Color = Color(0, 0, 0
 	var tex := _miniatura(it)
 	if tex != null:
 		_cobrir(tex, r, Color(1, 1, 1, a))
+		if it.get("original", false):
+			m._selo_original(r, a)
+		return
+	if str(it.get("sistema", "")) != "":   # 11/dez: sistema dentro de Jogos vira uma caixa com a empresa no topo
+		m._capa_gerada(r, _titulo(it), str(it.get("empresa", "")), _cor_item(it), a, null, str(it.get("glyph", "")))
 		return
 	if k == "game":
 		m._capa_gerada(r, _titulo(it), m._rotulo_jogo(it.get("game", {})), _cor_item(it), a)
+		if it.get("original", false):
+			m._selo_original(r, a)
 		return
 	var fundo := fundo_acao if fundo_acao.a > 0.0 else _cor_item(it).darkened(0.55)
 	_r(r, Color(fundo, fundo.a * a))
