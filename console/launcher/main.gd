@@ -738,11 +738,16 @@ func _handle_input(delta: float) -> void:
 			hold_t = 0.11
 			_move(d)
 
+	if sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] != "sistema":
+		_sys_entrar("")   # saiu da categoria Sistema: na volta ela mostra os grupos
 	if Input.is_action_just_pressed("sky_menu"):
 		_toggle_panel()
 	elif Input.is_action_just_pressed("sky_back"):
 		if panel_open:
 			_toggle_panel()
+		elif sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] == "sistema":
+			_play("back")
+			_sys_entrar("")
 	elif Input.is_action_just_pressed("sky_accept"):
 		if panel_open:
 			_panel_choose()
@@ -1741,6 +1746,8 @@ func _build_cats() -> void:
 	var prev := _read_text("/opt/skystation.anterior/VERSION", "").strip_edges()
 	if prev != "":
 		c_sys["items"].append(_act("Voltar à versão anterior", "Se a atualização deu problema: volta para " + prev, "rollback", "refresh"))
+	sys_todos = c_sys["items"]
+	c_sys["items"] = _sys_visiveis()
 	# Favoritos (Fase 6.1) primeiro em cada lista, na mesma ordem de antes
 	for c in [c_games, c_ps1, c_ps2, c_ps3, c_psp, c_snes, c_n64, c_pc] + c_extra:
 		var fav_items: Array = c["items"].filter(func(i): return i.get("fav", false))
@@ -1832,7 +1839,10 @@ func _refresh_sys_items() -> void:
 			continue
 		if c["id"] != "sistema":
 			continue
-		for it in c["items"]:
+		for g in c["items"]:   # resumo dos grupos (perfil, bateria do controle…)
+			if str(g.get("action", "")).begins_with("grupo:") and str(g["action"]) != "grupo:":
+				g["sub"] = _sys_grupo_sub(str(g["action"]).substr(6))
+		for it in sys_todos:
 			match str(it.get("action", "")):
 				"storage":
 					it["sub"] = disk_txt
@@ -1868,6 +1878,90 @@ func _refresh_sys_items() -> void:
 					it["sub"] = _touch_txt()
 				"hwprofile":
 					it["sub"] = _hw_txt()
+
+
+# ---------------------------------------------------------------- 11/dez: Sistema em grupos
+# A categoria Sistema tinha 25 itens soltos. Agora mostra grupos (Perfis, Conectividade, Áudio…); A entra
+# no grupo e B (ou "Voltar") sai. sys_todos guarda todos os itens, como antes.
+const SYS_GRUPOS := [
+	["perfis", "Perfis", "friends", ["profile", "profile_new", "settings:5"]],
+	["conect", "Conectividade", "wifi", ["settings:0", "settings:1", "settings:4", "receive"]],
+	["audio", "Áudio", "sound", ["slider:volume", "audio_out", "music", "sounds", "boot_sound"]],
+	["tela", "Tela e temas", "palette", ["goto:temas", "slider:brilho", "tv", "gamescope"]],
+	["controles", "Controles", "pad", ["wake_pad", "touchpad"]],
+	["desempenho", "Desempenho e energia", "gauge", ["power_info", "modo_leve", "fps", "hwprofile"]],
+	["armazenamento", "Armazenamento", "drive", ["storage"]],
+	["sobre", "Atualização e informações", "refresh", ["update", "rollback", "settings:3"]],
+]
+var sys_todos: Array = []
+var sys_grupo: String = ""
+
+
+func _sys_filhos(gid: String) -> Array:
+	for g in SYS_GRUPOS:
+		if g[0] == gid:
+			var out: Array = []
+			for acao in g[3]:
+				for it in sys_todos:
+					if str(it.get("action", "")) == acao:
+						out.append(it)
+			return out
+	return []
+
+
+func _sys_grupo_sub(gid: String) -> String:
+	match gid:
+		"perfis":
+			return "Agora: " + profile_name + ("  +  " + jogador2_nome if jogador2_nome != "" else "") + "  ·  trocar, criar e gerenciar"
+		"conect":
+			return "Wi-Fi, Bluetooth, SkyNetwork e Central web (celular/PC)"
+		"audio":
+			return "Volume, saída de som, música ambiente e sons"
+		"tela":
+			return "Estilo, cor e papel de parede, brilho, modo TV e avisos"
+		"controles":
+			var b: Array = []
+			for i in pad_bats.size():
+				b.append("Controle %d: %d%%%s" % [i + 1, int(pad_bats[i][0]), " (carregando)" if bool(pad_bats[i][1]) else ""])
+			if b.is_empty():
+				b.append("%d ligado%s" % [pads, "" if pads == 1 else "s"])
+			return "  ·  ".join(b) + "  ·  ligar pelo controle e touchpad"
+		"desempenho":
+			return _power_txt() + "  ·  modo leve e medição"
+		"sobre":
+			return _update_txt()
+	return ""
+
+
+func _sys_visiveis() -> Array:
+	if sys_grupo == "":
+		var out: Array = []
+		for g in SYS_GRUPOS:
+			var f := _sys_filhos(g[0])
+			if f.size() == 1:
+				out.append(f[0])   # grupo de um item só (Armazenamento): o próprio item
+			elif not f.is_empty():
+				out.append(_act(g[1], _sys_grupo_sub(g[0]), "grupo:" + g[0], g[2]))
+		return out
+	var filhos := _sys_filhos(sys_grupo)
+	filhos.append(_act("Voltar", "Volta para os grupos do Sistema (B também volta)", "grupo:", "refresh"))
+	return filhos
+
+
+func _sys_entrar(gid: String) -> void:
+	var antes := sys_grupo
+	sys_grupo = gid
+	for c in cats:
+		if c["id"] == "sistema":
+			c["items"] = _sys_visiveis()
+			var sel := 0
+			if gid == "":   # ao sair, o foco volta para o grupo de onde veio
+				for i in c["items"].size():
+					if str(c["items"][i].get("action", "")) == "grupo:" + antes:
+						sel = i
+			item_sel["sistema"] = sel
+			if cats[cat]["id"] == "sistema":
+				item_smooth = float(sel)
 
 
 # ---------------------------------------------------------------- ações
@@ -1917,6 +2011,9 @@ func _activate() -> void:
 		return
 	if action.begins_with("estilo:"):
 		_set_estilo(action.substr(7))
+		return
+	if action.begins_with("grupo:"):
+		_sys_entrar(action.substr(6))
 		return
 	if action.begins_with("goto:"):
 		painel_sel = -1
@@ -2740,6 +2837,7 @@ func _temas_itens() -> Array:
 			item["previa"] = previa
 			item["cover"] = _previa_capa(k, previa)
 		o.append(item)
+	o.append(_act("Brilho da tela", "Ajuste com ◀ ▶", "slider:brilho", "sun"))
 	o.append(_act("Cor de destaque", _cor_txt(), "cor", "palette"))
 	o.append(_act("Papel de parede", _fundo_txt(), "wallpaper", "palette"))
 	o.append(_act("Cores do estilo clássico", _theme_name(), "theme", "palette"))

@@ -48,6 +48,17 @@ func _process(_d: float) -> bool:
 	m.painel_sel = p.size() - 1
 	m._activate()
 	_ok(m.painel_sel == -1 and m.cats[m.cat]["id"] == "sistema", "mosaico: A em Sistema abre a categoria Sistema")
+	# Sistema em grupos: A entra, B sai e o foco volta ao grupo
+	for i in m.cats.size():
+		if m.cats[i]["id"] == "sistema":
+			m.cat = i
+	var grupos: Array = m.cats[m.cat]["items"]
+	_ok(grupos.size() <= 9 and str(grupos[0].get("action", "")) == "grupo:perfis", "sistema: mostra os grupos (%d itens)" % grupos.size())
+	m.item_sel["sistema"] = 1
+	m._activate()
+	_ok(m.sys_grupo == "conect" and str(m._cur().get("title", "")) == "Wi-Fi", "sistema: A em Conectividade abre Wi-Fi, Bluetooth…")
+	m._sys_entrar("")
+	_ok(m.sys_grupo == "" and m._cur_item() == 1, "sistema: sair volta o foco para Conectividade")
 	m.estilo = "terminal"
 	m.cat = c0
 	m._move(Vector2i(1, 0))
