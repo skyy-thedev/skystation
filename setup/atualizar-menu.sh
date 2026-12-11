@@ -8,6 +8,7 @@ D=/var/lib/skystation/atualizar
 P=/var/lib/skystation/pedidos
 install -d -m 755 "$D"
 estado() { echo "$1" > "$D/estado.new" && mv -f "$D/estado.new" "$D/estado"; }
+rm -f "$D/progresso"   # 13.56: a barra do menu começa do zero
 estado rodando
 if [ -e "$P/reverter" ]; then
     rm -f "$P/reverter" "$P/atualizar"
@@ -27,6 +28,7 @@ if [ -e "$P/reverter" ]; then
 fi
 rm -f "$P/atualizar"
 if /usr/local/bin/skystation-atualizar --github > "$D/log" 2>&1; then
+    echo "100 Pronto!" > "$D/progresso"
     estado ok
 else
     estado erro
