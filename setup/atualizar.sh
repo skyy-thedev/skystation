@@ -68,7 +68,7 @@ for pair in skystation-atualizar.sh:skystation-atualizar expandir.sh:skystation-
             energia.sh:skystation-energia som-ligar.sh:skystation-som-ligar \
             atualizar-menu.sh:skystation-atualizar-menu diag-ps2.sh:skystation-diag-ps2 verificar.sh:skystation-verificar \
             potencia.sh:skystation-potencia skyroms-hd.sh:skystation-skyroms-hd nuvem.sh:skystation-nuvem \
-            emuladores.py:skystation-emuladores pcjogos.sh:skystation-pcjogos; do  # (o sky-backup vai junto com console/bin)
+            emuladores.py:skystation-emuladores pcjogos.sh:skystation-pcjogos demo.sh:skystation-demo; do  # (o sky-backup vai junto com console/bin)
     f="$SRC/setup/${pair%%:*}"; [ -f "$f" ] || continue
     sed 's/\r$//' "$f" > "/usr/local/bin/${pair##*:}.new"
     chmod 755 "/usr/local/bin/${pair##*:}.new"

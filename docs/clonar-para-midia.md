@@ -3,6 +3,10 @@
 Resultado: a mídia vira um SkyStation que dá boot direto em um PC (sem VM), no notebook
 (i5-4200U) ou no PC atual (Ryzen 5 5500U), sem precisar reinstalar nada.
 
+> **Pendrive pequeno (4 ou 8 GB) para outra pessoa testar?** Use `sudo skystation-demo 8` (ou `4`) no
+> próprio console, sem VM: ele gera uma imagem enxuta, sem seus jogos e contas. Veja "Versão DEMO" no README.
+> Daqui em diante, as Partes 3 e 4 valem igual para a imagem da demo.
+
 > ⚠️ A gravação **apaga tudo** que estiver na mídia de destino. Confira duas vezes o
 > dispositivo no Rufus antes de gravar.
 
