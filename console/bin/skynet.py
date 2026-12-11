@@ -189,9 +189,12 @@ def guardar_usuario(perfil, usuario):
         return
     mudou = False
     for p in d.get("perfis") or []:
-        if str(p.get("id")) == perfil and p.get("usuario") != usuario:
+        # 11/dez: renomeia também quando o ID já estava anotado e o nome ficou "Jogador 2" (os amigos viam
+        # "Jogador 2" nas mensagens); o perfis.json muda e o sky-net reenvia o apelido ao servidor
+        padrao = str(p.get("nome", "")).startswith("Jogador ")
+        if str(p.get("id")) == perfil and (p.get("usuario") != usuario or (usuario and padrao)):
             p["usuario"] = usuario
-            if usuario and str(p.get("nome", "")).startswith("Jogador "):
+            if usuario and padrao:
                 p["nome"] = usuario[:20]
             mudou = True
     if mudou:

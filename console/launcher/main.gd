@@ -1511,6 +1511,17 @@ func _toggle_fav(game_id: String) -> void:
 	_reload_games()
 
 
+# 11/dez: perfis com o nome padrão ("Jogador 2") mostram o ID da conta (@camis) no lugar do nome
+func _apelido(p) -> String:
+	if typeof(p) != TYPE_DICTIONARY:
+		return ""
+	var ap := _nulo(p.get("apelido"))
+	var us := _nulo(p.get("usuario"))
+	if us != "" and (ap == "" or (ap.begins_with("Jogador ") and ap.length() <= 10)):
+		return "@" + us
+	return ap
+
+
 func _nulo(v) -> String:
 	return "" if v == null else str(v)
 
@@ -1560,7 +1571,7 @@ func _build_net_cat() -> Dictionary:
 	var resumo := "%d de %d amigos online" % [online, amigos.size()]
 	if not net.get("online", false):
 		resumo = "Sem conexão agora: os amigos voltam quando a internet voltar"
-	c_net["items"].append(_act(_nulo(eu.get("apelido")) if _nulo(eu.get("apelido")) != "" else profile_name,
+	c_net["items"].append(_act(_apelido(eu) if _apelido(eu) != "" else profile_name,
 		resumo + "  ·  A: atividade dos amigos, capturas e troféus", "hub:0", glifo_eu))
 	# Fase 11.4: salas de "jogar junto" abertas pelos amigos (vale por 30 min depois do convite)
 	var agora_utc := Time.get_unix_time_from_system()
@@ -1571,7 +1582,7 @@ func _build_net_cat() -> Dictionary:
 		if quando <= 0 or agora_utc - quando > 1800:
 			continue
 		c_net["items"].append(_act("Jogar junto: " + _nulo(m.get("jogo")),
-			"%s abriu a sala  ·  A para entrar como jogador 2 (precisa ter o mesmo jogo)" % _nulo(m.get("de", {}).get("apelido")),
+			"%s abriu a sala  ·  A para entrar como jogador 2 (precisa ter o mesmo jogo)" % _apelido(m.get("de", {})),
 			"netplay:" + _nulo(m.get("id")), "pad", accent))
 	c_net["items"].append(_act("Mensagens" + (" (%d novas)" % novas if novas > 0 else ""),
 		"Conversas com os amigos, respostas rápidas e convites para jogar", "hub:2", "bell", accent if novas > 0 else Color(0, 0, 0, 0)))
@@ -1587,7 +1598,7 @@ func _build_net_cat() -> Dictionary:
 		var sit: String = _nulo(a.get("status"))
 		var sub: String = "Online" if sit == "online" else ("Ausente" if sit == "ausente" else "Jogando " + _nulo(a.get("jogo")))
 		var glifo: String = "avatar:" + _nulo(a.get("avatar")) if _nulo(a.get("avatar")) != "" else "friends"
-		c_net["items"].append(_act(_nulo(a.get("apelido")), sub, "friend:" + _nulo(a.get("id")), glifo,
+		c_net["items"].append(_act(_apelido(a), sub, "friend:" + _nulo(a.get("id")), glifo,
 			Color.from_string(_nulo(a.get("cor")), Color("4fd1ff"))))
 	c_net["items"].append(_act("Amigos", "Todos os amigos, adicionar amigo pelo ID ou código", "hub:1", "friends"))
 	c_net["items"].append(_act("Meu perfil", "Publicar capturas, seus jogos e troféus, ícone, nome, sobre mim", "hub:4", glifo_eu))
