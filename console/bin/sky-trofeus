@@ -71,11 +71,29 @@ def stats():
                 d_partidas, d_segundos = d_partidas + 1, d_segundos + dur
     except (OSError, ValueError):
         pass
+    # 11/dez: os jogos autorais (Sky Dodge, Sky Snake) gravam as próprias estatísticas em saves/<jogo>.json
     secs = [int(v.get("seconds", 0)) for v in t.values()]
     plays = [int(v.get("plays", 0)) for v in t.values()]
     return {"total": sum(secs), "maior": max(secs, default=0), "jogos": len(t), "partidas": sum(plays),
             "maior_partidas": max(plays, default=0), "sistemas": {sistema(k) for k in t},
-            "dupla_partidas": d_partidas, "dupla_segundos": d_segundos}
+            "dupla_partidas": d_partidas, "dupla_segundos": d_segundos,
+            "dodge": stats_jogo("sky-dodge"), "snake": stats_jogo("sky-snake")}
+
+
+def stats_jogo(nome):
+    try:
+        with open(os.path.join(SAVES, nome + ".json")) as f:
+            st = json.load(f).get("stats", {})
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def g(s, jogo, chave):
+    try:
+        return int(s[jogo].get(chave, 0) or 0)
+    except (KeyError, ValueError, TypeError):
+        return 0
 
 
 H = 3600
@@ -115,6 +133,22 @@ TROFEUS = [
      lambda s: s["dupla_partidas"] >= 1),
     ("dupla5h", "Parceiros de sofá", "5 horas jogando em dupla", "prata", lambda s: s["dupla_segundos"] >= 5 * H),
     ("dupla25", "Dupla dinâmica", "25 partidas em dupla", "ouro", lambda s: s["dupla_partidas"] >= 25),
+    # 11/dez: troféus dos jogos autorais (o próprio jogo chama "conferir" na hora em que a meta é batida)
+    ("dodge_1k", "Piloto de testes", "Faça 1.000 pontos no Sky Dodge", "bronze", lambda s: g(s, "dodge", "melhor_pontos") >= 1000),
+    ("dodge_triz", "Por um triz", "Passe raspando 25 vezes numa partida do Sky Dodge", "bronze",
+     lambda s: g(s, "dodge", "max_triz") >= 25),
+    ("dodge_dupla", "Asa com asa", "Sobrevivam 1 minuto juntos na Dupla do Sky Dodge", "bronze",
+     lambda s: g(s, "dodge", "dupla_seg") >= 60),
+    ("dodge_setor5", "Além da tempestade", "Chegue ao setor 5 do Sky Dodge", "prata", lambda s: g(s, "dodge", "maior_setor") >= 5),
+    ("dodge_cristais", "Garimpeiro estelar", "Junte 1.000 cristais no Sky Dodge", "prata", lambda s: g(s, "dodge", "cristais") >= 1000),
+    ("dodge_10k", "Ás do cinturão", "Faça 10.000 pontos no Sky Dodge", "ouro", lambda s: g(s, "dodge", "melhor_pontos") >= 10000),
+    ("snake_20", "Cobra criada", "Coma 20 estrelas numa partida do Sky Snake", "bronze", lambda s: g(s, "snake", "melhor_partida") >= 20),
+    ("snake_combo", "Comilança", "Chegue ao combo x5 no Sky Snake", "bronze", lambda s: g(s, "snake", "max_combo") >= 5),
+    ("snake_duelo", "Revanche aceita", "Termine um Duelo no Sky Snake", "bronze", lambda s: g(s, "snake", "duelos") >= 1),
+    ("snake_50", "Serpente estelar", "Coma 50 estrelas numa partida do Sky Snake", "prata", lambda s: g(s, "snake", "melhor_partida") >= 50),
+    ("snake_500", "Constelação inteira", "Coma 500 estrelas no Sky Snake", "prata", lambda s: g(s, "snake", "estrelas") >= 500),
+    ("snake_jornada", "Fim da jornada", "Complete as 8 fases da Jornada do Sky Snake", "ouro",
+     lambda s: g(s, "snake", "jornada_completa") >= 1),
 ]
 
 

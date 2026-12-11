@@ -55,8 +55,8 @@ skystation/
     │                 horizontal, itens na vertical, fundo de ondas em shader, sons sintetizados),
     │                 settings.gd = Configurações (Wi-Fi, Bluetooth, Som, Sistema)
     ├── games/        um jogo por pasta, cada um com game.json
-    │   ├── sky-dodge/        jogo autoral: desvie dos meteoros (Python + pygame)
-    │   ├── sky-snake/        jogo autoral: a cobrinha (recorde salvo)
+    │   ├── sky-dodge/        jogo autoral: nave entre meteoros, setores, 3 modos (Python + pygame)
+    │   ├── sky-snake/        jogo autoral: a cobra, com Jornada de 8 fases e Duelo (Python + pygame)
     │   ├── teste-controles/  ferramenta de teste de controles
     │   └── navegador/        navegador próprio (GTK 4 + WebKitGTK), para testes
     └── placeholder/  tela da Fase 2 (plano B se o Godot faltar)
@@ -444,7 +444,7 @@ Coloque o disco no leitor: em poucos segundos toca um som, aparece o aviso e o j
 - **Perfis:** até 4 jogadores, cada um com saves, estados, cópias, tempo de jogo, favoritos e troféus.
   `~/skystation/saves`, `states` e `backups` são atalhos para `~/skystation/perfis/<id>/…`
   (`sky-perfis`). Trocar: Sistema → Perfil. Renomear: Central web → Saves.
-- **Troféus:** 17 troféus do SkyStation por perfil (`sky-trofeus`), conferidos depois de cada
+- **Troféus:** troféus do SkyStation por perfil (`sky-trofeus`), conferidos depois de cada
   partida, com aviso e som. Categoria Troféus no menu e contagem no topo da tela.
 - **YouTube:** app que abre `youtube.com/tv` no WebKitGTK com identificação de smart TV.
 - **Moonlight:** app para jogar por streaming os jogos do PC (o PC precisa do Sunshine).
@@ -510,6 +510,23 @@ Coloque o disco no leitor: em poucos segundos toca um som, aparece o aviso e o j
   Vulkan em 2x. No leve fica tudo no original.
 - **Sistema → Este aparelho:** mostra processador, threads, memória e o perfil; A alterna
   Automático / Leve / Potente (`~/.config/skystation/perfil`).
+
+## Jogos autorais 2.0 (Sky Dodge e Sky Snake)
+
+- **Base comum:** `console/bin/skyjogo.py` (tela 1280x720 escalada pela placa de vídeo, controles de até
+  4 jogadores, sons e música sintetizados sem arquivos, partículas, recordes e troféus). A música é
+  gerada na primeira vez e guardada em `~/.cache/skystation/<jogo>-musica-v1.raw`. Música e efeitos
+  ligam/desligam no menu de cada jogo (`~/.config/skystation/jogos-autorais.json`).
+- **Sky Dodge:** setores de 30 s (Cinturão de Órion, Chuva de cometas, Campo minado, Corredor de raios,
+  Tempestade solar, Vazio profundo…), com meteoros, cometas, minas, raios, cristais (multiplicador até
+  x5), escudo, ímã, câmera lenta, pulso, impulso (A/X) e bônus "Por um triz". Modos Arcade, Um toque e
+  Dupla (um jogador resgata o outro com 8 cristais).
+- **Sky Snake:** cobra com movimento liso, combos até x5, estrela dourada, câmera lenta e fantasma.
+  Modos Clássico, Jornada (8 fases com obstáculos e portal, 3 vidas), Infinito (bordas atravessam) e
+  Duelo (2 jogadores, melhor de 5). O recorde antigo vira o recorde do Clássico.
+- **Troféus:** 6 por jogo, no mesmo `sky-trofeus` (o jogo chama `conferir` na hora em que a meta é
+  batida). As estatísticas ficam em `~/skystation/saves/sky-dodge.json` e `sky-snake.json`, por perfil.
+- **Testar no PC:** `SKY_JANELA=1 python3 console/games/sky-dodge/main.py` (P2 no teclado: WASD).
 
 ## Visual
 
