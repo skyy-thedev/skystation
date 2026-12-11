@@ -11,11 +11,19 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "Rode com sudo."; exit 1
 fi
 
+# 13.56: andamento para a barra do menu (Sistema → Atualizar o SkyStation): "porcentagem texto".
+progresso() {
+    { [ -d /var/lib/skystation/atualizar ] && echo "$1 $2" > /var/lib/skystation/atualizar/progresso.new \
+        && mv -f /var/lib/skystation/atualizar/progresso.new /var/lib/skystation/atualizar/progresso; } 2>/dev/null || true
+}
+
+progresso 32 "Guardando a versão atual (para poder voltar)…"
 # Fase 6.1: guarda a versão que está funcionando antes de trocar (Sistema → Voltar à versão anterior).
 if [ -f /opt/skystation/VERSION ]; then
     rm -rf /opt/skystation.anterior
     cp -a /opt/skystation /opt/skystation.anterior
 fi
+progresso 40 "Copiando os arquivos novos…"
 install -d /opt/skystation
 cp -r "$SRC/console/." /opt/skystation/
 # jogos renomeados: some a pasta antiga (o cp acima não apaga nada)
@@ -31,6 +39,7 @@ chmod -R u=rwX,go=rX /opt/skystation
 chmod 755 /opt/skystation/session.sh
 [ -d /opt/skystation/bin ] && chmod 755 /opt/skystation/bin/*
 
+progresso 48 "Preparando a interface…"
 # O Godot grava um cache (.godot/) dentro da pasta do projeto: o launcher pertence ao usuário.
 if [ -d /opt/skystation/launcher ]; then
     chown -R "$USER_NAME:$USER_NAME" /opt/skystation/launcher
@@ -40,6 +49,7 @@ if [ -d /opt/skystation/launcher ]; then
     fi
 fi
 
+progresso 60 "Preparando os jogos…"
 # Jogos feitos no Godot (ex.: DEADZONE) também gravam o cache .godot/ na própria pasta.
 for proj in /opt/skystation/games/*/project.godot; do
     [ -f "$proj" ] || continue
@@ -51,6 +61,7 @@ for proj in /opt/skystation/games/*/project.godot; do
     fi
 done
 
+progresso 70 "Instalando os comandos do sistema…"
 # Comandos do sistema (skystation-*) sempre na versão mais nova do projeto.
 for pair in skystation-atualizar.sh:skystation-atualizar expandir.sh:skystation-expandir \
             diag.sh:skystation-diag marca.sh:skystation-marca diag-controle.sh:skystation-diag-controle \
@@ -163,6 +174,7 @@ Unit=skystation-emuladores.service
 [Install]
 WantedBy=paths.target
 UNIT
+progresso 76 "Configurando controles e hardware…"
 # Bluetooth em qualquer notebook (Fase 8.0.1): adaptador sempre ligado no boot, destravado no rfkill
 # (muitos notebooks Ryzen ligam com o Bluetooth "bloqueado") e controles reconectando sozinhos.
 if [ -f /etc/bluetooth/main.conf ]; then
@@ -279,6 +291,7 @@ fi
 # (o logind só libera /dev/dri para a sessão "ativa"). No grupo render a permissão é fixa.
 getent group render >/dev/null 2>&1 && usermod -aG render "$USER_NAME" 2>/dev/null || true
 
+progresso 84 "Conferindo emuladores e programas…"
 # 13.5: PS Vita pelo Vita3K oficial. Quem já rodou a Fase 13 mas ficou só com o core do RetroArch (que abortava)
 # ganha o programa aqui, sem precisar rodar a fase de novo.
 if [ ! -x /opt/vita3k/AppRun ] && { [ -f /opt/skystation/emu/cores/flycast_libretro.so ] || [ -f /opt/skystation/emu/cores/vita3k_libretro.so ]; }; then
@@ -337,6 +350,7 @@ if [ -f "$REGRA_ROMS" ] && ! grep -q noexec "$REGRA_ROMS"; then
     udevadm control --reload-rules 2>/dev/null || true
     echo "    sky-security: pendrive SKYROMS passa a montar sem execução (vale ao reconectar)"
 fi
+progresso 90 "Conferindo o antivírus e os avisos…"
 # ClamAV: o antivírus que o sky-security usa para conferir os compactados antes de instalar.
 # Sem ele, o sky-security ainda bloqueia programas pela lista de extensões. As assinaturas
 # (~350 MB em /var/lib/clamav) são atualizadas uma vez por dia, com prioridade baixa.
@@ -403,6 +417,7 @@ for p in alacritty xterm xdotool; do
     fi
 done
 
+progresso 97 "Finalizando…"
 # Versão: commit do Git, commit baixado do GitHub, ou data da atualização.
 if [ -f "$SRC/.commit" ]; then
     echo "$(date '+%Y.%m.%d') ($(cat "$SRC/.commit"))" >/opt/skystation/VERSION

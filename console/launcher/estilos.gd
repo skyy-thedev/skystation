@@ -336,7 +336,7 @@ func _janela(n: int, visiveis: int, antes: int) -> float:
 
 func _dicas(xd: float, y: float, fs: int, cor: Color, cor_botao: Color, a: float, maiusc: bool = false) -> void:
 	# A abrir · B voltar · Y opções, alinhado à direita em xd
-	var dicas := [["A", "Abrir"], ["B", "Voltar"], ["Y", "Opções"]]
+	var dicas := [["A", "Abrir"], ["B", "Voltar"], ["Y", m._rotulo_y()]]
 	var x := xd
 	for i in range(dicas.size() - 1, -1, -1):
 		var rot: String = dicas[i][1].to_upper() if maiusc else dicas[i][1]
@@ -741,7 +741,7 @@ func _mosaico(w: float, h: float, a: float) -> void:
 		_t(str(inf["botao"]), Vector2(b.position.x, y + 30), 16, Color(bg, a), true, b.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 		var b2 := Rect2(b.end.x + 10, y, 120, 46)
 		_r(b2, Color(1, 1, 1, 0.1 * a), 14)
-		_t("Y  Opções", Vector2(b2.position.x, y + 30), 15, Color(txt, a), false, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		_t("Y  " + ("Forçar" if m._forcar_no_y() else "Opções"), Vector2(b2.position.x, y + 30), 15, Color(txt, a), false, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 		y -= 16 + rh2
 		if res != "":
 			_multi(res, Vector2(hero.position.x + 32, y + 15), larg, 15, 2, Color(Color("d0d4d9"), a))
@@ -910,7 +910,7 @@ func _nevoa(w: float, h: float, a: float) -> void:
 		_t(str(inf["botao"]), Vector2(b.position.x, y + 31), 15, Color(1, 1, 1, a), true, b.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 		var b2 := Rect2(186, y, 120, 48)
 		_r(b2, Color(1, 1, 1, a), 16)
-		_t("Y  Opções", Vector2(b2.position.x, y + 31), 15, Color(tinta, a), true, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		_t("Y  " + ("Forçar" if m._forcar_no_y() else "Opções"), Vector2(b2.position.x, y + 31), 15, Color(tinta, a), true, b2.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	# prateleira
 	var itens := _itens()
 	var cur: int = m._cur_item()

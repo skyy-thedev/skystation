@@ -343,6 +343,8 @@ var music: AudioStreamPlayer = null
 var music_on: bool = true
 var audio_out_txt: String = ""
 var update_sha: String = ""
+var upd_pct: float = -1.0    # 13.56: andamento da atualização (0–100) vindo do script; -1 = sem barra
+var upd_bar: float = 0.0     # o que a barra mostra (anda suave até upd_pct)
 var update_check_at: float = 20.0
 var bg_threads: Array = []
 var toast_icon: String = ""
@@ -579,6 +581,10 @@ func _process(delta: float) -> void:
 	if hub != null and hub.visible:
 		return   # 13.25: a SkyNetwork em tela cheia cuida dos próprios botões
 	cooldown = max(0.0, cooldown - delta)
+	if busy_thread != null and upd_pct >= 0.0:
+		# 13.56: a barra anda suave até o último marco e segue devagar entre um marco e outro (nunca parece travada)
+		var alvo := minf(upd_pct + 7.0, 99.0) if upd_pct < 100.0 else 100.0
+		upd_bar = move_toward(upd_bar, upd_pct, delta * 40.0) if upd_bar < upd_pct else move_toward(upd_bar, alvo, delta * 0.35)
 	quem_t = move_toward(quem_t, 1.0 if quem_open else 0.0, delta * (999.0 if modo_leve else 6.0))
 	if quem_pendente and intro_t >= INTRO_LEN:
 		quem_pendente = false
@@ -752,7 +758,12 @@ func _handle_input(delta: float) -> void:
 	if sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] != "sistema":
 		_sys_entrar("")   # saiu da categoria Sistema: na volta ela mostra os grupos
 	if Input.is_action_just_pressed("sky_menu"):
-		_toggle_panel()
+		if not panel_open and _forcar_no_y():
+			_play("accept")
+			_toast("Forçando a reinstalação do SkyStation", 2.5, "refresh")
+			_start_update()   # 13.56: Y/Triângulo em cima de "Atualizar o SkyStation" reinstala mesmo na versão mais nova
+		else:
+			_toggle_panel()
 	elif Input.is_action_just_pressed("sky_back"):
 		if panel_open:
 			_toggle_panel()
@@ -2139,7 +2150,7 @@ func _activate() -> void:
 		"gamescope":
 			_toggle_gamescope()
 		"update":
-			_start_update()
+			_verificar_update()   # 13.56: só atualiza se houver versão nova (Y força)
 		"rollback":
 			_start_update(true)
 		"reload":
@@ -2416,9 +2427,51 @@ func _toggle_fps() -> void:
 	bench_menu = _fps_on()
 
 
+func _forcar_no_y() -> bool:
+	return str(_cur().get("action", "")) == "update"
+
+
+func _rotulo_y() -> String:
+	# texto do botão Y nas dicas da tela: em cima de "Atualizar o SkyStation" ele força a reinstalação
+	return "Forçar atualização" if _forcar_no_y() else "Opções"
+
+
+func _commit_atual() -> String:
+	var m := RegEx.create_from_string("\\(([0-9a-f]{7})\\)").search(version_txt)
+	return m.get_string(1) if m != null else ""
+
+
+func _verificar_update() -> void:
+	# 13.56: confere a versão antes; na mais nova só avisa (sem baixar nem reinstalar nada)
+	if busy_thread != null:
+		return
+	var cur := _commit_atual()
+	if cur == "":
+		_start_update()   # instalado pela pasta da VM: não há commit para comparar
+		return
+	busy_msg = "Procurando versão nova…"
+	_bg(_fetch_remote_sha, _on_verificado.bind(cur))
+
+
+func _on_verificado(sha: String, cur: String) -> void:
+	busy_msg = ""
+	if sha == "":
+		_toast("Não consegui ver se há versão nova: confira a internet (Y força a atualização)", 5.0, "refresh")
+	elif sha == cur:
+		update_sha = ""
+		_refresh_sys_items()
+		_toast("Você já tem a versão mais nova: " + version_txt.strip_edges(), 4.0, "refresh")
+		_play("accept")
+	else:
+		update_sha = sha
+		_start_update()
+
+
 func _start_update(rollback: bool = false) -> void:
 	if busy_thread != null:
 		return
+	upd_pct = -1.0 if rollback else 0.0
+	upd_bar = 0.0
 	UPD_REQ = "/var/lib/skystation/pedidos/" + ("reverter" if rollback else "atualizar")
 	busy_msg = "Voltando para a versão anterior…" if rollback else "Baixando a versão mais nova do SkyStation…"
 	busy_thread = Thread.new()
@@ -2439,6 +2492,8 @@ func _update_worker() -> void:
 		return
 	var estado := UPD_DIR + "/estado"
 	var antes := FileAccess.get_modified_time(estado) if FileAccess.file_exists(estado) else 0
+	var prog := UPD_DIR + "/progresso"
+	var prog_antes := FileAccess.get_modified_time(prog) if FileAccess.file_exists(prog) else 0
 	var f := FileAccess.open(UPD_REQ, FileAccess.WRITE)
 	if f == null:
 		call_deferred("_update_done", 1, "não consegui fazer o pedido de atualização")
@@ -2454,9 +2509,16 @@ func _update_worker() -> void:
 		var st := _read_text(estado, "").strip_edges() if mudou else ""
 		if st == "rodando":
 			comecou = true
-			var ult := _last_line(_read_text(UPD_DIR + "/log", ""))
-			if ult != "":
-				call_deferred("_update_progress", ult)
+			# 13.56: "porcentagem texto" escrito pelos scripts; versões antigas do script só têm o log
+			var pl := _read_text(prog, "").strip_edges() if FileAccess.file_exists(prog) \
+				and FileAccess.get_modified_time(prog) >= prog_antes and FileAccess.get_modified_time(prog) >= antes else ""
+			var sp := pl.find(" ")
+			if sp > 0 and pl.left(sp).is_valid_int():
+				call_deferred("_update_pct", float(pl.left(sp).to_int()), pl.substr(sp + 1))
+			else:
+				var ult := _last_line(_read_text(UPD_DIR + "/log", ""))
+				if ult != "":
+					call_deferred("_update_progress", ult)
 		elif st == "ok" or st == "erro":
 			var txt := _read_text(UPD_DIR + "/log", "")
 			call_deferred("_update_done", 0 if st == "ok" else 1, txt)
@@ -2485,15 +2547,26 @@ func _update_progress(line: String) -> void:
 	busy_msg = "Atualizando: " + line.left(70)
 
 
+func _update_pct(pct: float, txt: String) -> void:
+	if busy_thread == null:
+		return
+	if upd_pct >= 0.0:
+		upd_pct = maxf(upd_pct, clampf(pct, 0.0, 100.0))
+	busy_msg = txt.left(70) if txt != "" else busy_msg
+
+
 func _update_done(code: int, out: String) -> void:
 	busy_thread.wait_to_finish()
 	busy_thread = null
 	if code == 0:
 		busy_msg = "Pronto! Reabrindo o SkyStation…"
+		if upd_pct >= 0.0:
+			upd_pct = 100.0
 		quit_at = t + 2.0
 		_play("chime")
 	else:
 		busy_msg = ""
+		upd_pct = -1.0
 		var line := _last_line(out)
 		if out.contains("a password is required") or (code == 1 and line == ""):
 			line = "falta permissão. Rode uma vez no terminal: sudo skystation-atualizar"
@@ -3130,9 +3203,10 @@ func _power_txt() -> String:
 
 
 func _update_txt() -> String:
+	var forcar := "  ·  Y/Triângulo: forçar reinstalação"
 	if update_sha != "":
-		return "Nova versão disponível!"
-	return ("Versão " + version_txt) if version_txt != "" else "Baixar a versão mais nova"
+		return "Nova versão disponível!" + forcar
+	return (("Versão " + version_txt.strip_edges()) if version_txt != "" else "Baixar a versão mais nova") + forcar
 
 
 func _read_power() -> void:
@@ -3258,10 +3332,7 @@ func _on_covers(r: Dictionary) -> void:
 
 
 func _check_update() -> void:
-	var cur := ""
-	var m := RegEx.create_from_string("\\(([0-9a-f]{7})\\)").search(version_txt)
-	if m != null:
-		cur = m.get_string(1)
+	var cur := _commit_atual()
 	if cur == "":
 		return  # instalado pela pasta da VM: não há commit para comparar
 	_bg(_fetch_remote_sha, _on_remote_sha.bind(cur))
@@ -4698,7 +4769,7 @@ func _draw_cover(tex: Texture2D, r: Rect2, a: float) -> void:
 
 
 func _draw_footer(w: float, h: float, a: float) -> void:
-	var hints := [["A", "Abrir"], ["B", "Voltar"], ["Y", "Opções"]]
+	var hints := [["A", "Abrir"], ["B", "Voltar"], ["Y", _rotulo_y()]]
 	var x := w - 60.0
 	for i in range(hints.size() - 1, -1, -1):
 		var label: String = hints[i][1]
@@ -4938,6 +5009,13 @@ func _draw_busy(w: float, h: float) -> void:
 		var ang := t * 4.0 + i * TAU / 10.0
 		draw_circle(c + Vector2(cos(ang), sin(ang)) * 26.0, 4.0, Color(accent, float(i + 1) / 10.0))
 	_text(busy_msg, Vector2(0, c.y + 72), 22, WHITE, false, w, HORIZONTAL_ALIGNMENT_CENTER)
+	if busy_thread != null and upd_pct >= 0.0:   # 13.56: barra da atualização do SkyStation
+		var bw := minf(520.0, w * 0.6)
+		var br := Rect2((w - bw) / 2.0, c.y + 98, bw, 10)
+		_rrect(br, Color(WHITE, 0.14), 5)
+		if upd_bar > 0.5:
+			_rrect(Rect2(br.position, Vector2(maxf(10.0, bw * upd_bar / 100.0), br.size.y)), Color(accent), 5)
+		_text("%d%%" % int(upd_bar), Vector2(0, c.y + 136), 16, MUTED, false, w, HORIZONTAL_ALIGNMENT_CENTER)
 	if job_thread != null and job_cancel_hint and busy_msg != "Cancelando…":
 		_text("B  cancelar", Vector2(0, c.y + 108), 15, DIM, false, w, HORIZONTAL_ALIGNMENT_CENTER)
 
