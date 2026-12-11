@@ -6,6 +6,7 @@ import { hashToken } from "./auth";
 import { db } from "./db";
 import { Erro } from "./http";
 import { OFFLINE_APOS_MS } from "./rede";
+import { resumoTrofeus } from "./nivel";
 
 // Contas pessoais da SkyNetwork (Fase 10.5): ID + senha, ícone, bio e visibilidade do perfil.
 
@@ -193,7 +194,7 @@ export async function perfilVisto(usuario: string, quemVe: { id: string } | null
     jogo: online && pr!.status === "jogando" ? pr!.jogo : null,
     sistema: online && pr!.status === "jogando" ? pr!.sistema : null,
     invisivel: dono ? p.invisivel : undefined,
-    trofeus: { total: trofeus.length, porTipo: contagem, recentes: trofeus.slice(0, 12) },
+    trofeus: { total: trofeus.length, porTipo: contagem, recentes: trofeus.slice(0, 12), nivel: resumoTrofeus(trofeus) },
     amigos: amizades.map((a) => {
       const o = a.aId === p.id ? a.b : a.a;
       return { usuario: o.usuario, apelido: o.apelido, avatar: o.avatar };

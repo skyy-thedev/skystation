@@ -28,6 +28,7 @@ INTERVALO = 30          # segundos entre sincronizações
 PASSO = 3               # de quanto em quanto olha se um jogo abriu/fechou
 PENDENTES_A_CADA = 600  # tenta de novo os saves que ficaram sem enviar
 GUARDAR_MSGS = 40
+RANKING_A_CADA = 600    # segundos
 NIVEL = {"bronze": "bronze", "prata": "prata", "ouro": "ouro", "platina": "platina"}
 
 
@@ -100,6 +101,8 @@ class Rede:
         self.trofeus_enviados = {}    # 13.21: por perfil (o Jogador 2 também manda os dele)
         self.trofeus_mtime = {}
         self.jogos_mtime = {}         # 13.26: tempo.json já enviado, por perfil
+        self.ranking = []             # 11/dez: eu e os amigos por nível de troféus (janela Troféus)
+        self.ranking_t = 0
         self.primeira = True
         self.falhas = 0
 
@@ -156,7 +159,8 @@ class Rede:
             skynet.guardar_usuario(perfil, eu["usuario"])
         skynet.guardar_avatar(perfil, eu.get("avatar"))
         self.avisar(r)
-        self.gravar({"online": True, "eu": r.get("eu", {}), "amigos": r.get("amigos", []),
+        self.atualizar_ranking(cfg, perfil, len(r.get("trofeus", [])) > 0 and not self.primeira)
+        self.gravar({"online": True, "ranking": self.ranking, "eu": r.get("eu", {}), "amigos": r.get("amigos", []),
                      "pedidosRecebidos": r.get("pedidosRecebidos", []),
                      "pedidosEnviados": r.get("pedidosEnviados", []), "naoLidas": r.get("naoLidas", 0),
                      "mensagens": self.mensagens, "trofeus": self.feed})
@@ -222,6 +226,16 @@ class Rede:
                 aviso("trofeu-amigo", f"{t['de']['apelido']} ganhou o troféu de {t.get('tipo', '')}: {t.get('nome') or t.get('trofeu')}")
         self.feed = self.feed[-10:]
 
+    def atualizar_ranking(self, cfg, perfil, ja=False):
+        """11/dez: o ranking de troféus muda devagar: pede a cada 10 min, ou logo depois que eu ou um
+        amigo ganhamos troféu."""
+        if not ja and self.ranking and time.time() - self.ranking_t < RANKING_A_CADA:
+            return
+        st, r = api("GET", "/api/trofeus/ranking", None, perfil=perfil, cfg=cfg)
+        self.ranking_t = time.time()
+        if st == 200 and isinstance(r.get("ranking"), list):
+            self.ranking = r["ranking"][:50]
+
     def gravar(self, dados):
         dados["t"] = time.time()
         try:
@@ -269,6 +283,7 @@ class Rede:
         if st == 200:
             self.trofeus_enviados[perfil] = chave
             self.trofeus_mtime[perfil] = mt
+            self.ranking_t = 0        # o meu nível mudou: o ranking vem de novo na próxima volta
 
 
 def pedido_imediato():

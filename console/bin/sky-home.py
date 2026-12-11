@@ -142,7 +142,7 @@ def trophies():
                              capture_output=True, text=True, timeout=5)
         d = json.loads(out.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
-        return 0, 0, []
+        return 0, 0, [], {}
     try:
         inicio = int(read(os.path.join(RUN, "game.start"), "0"))
     except ValueError:
@@ -151,7 +151,7 @@ def trophies():
     lst.sort(key=lambda t: (-(t["ganho"] >= inicio > 0), -bool(t["ganho"]), -t["ganho"]))
     items = [{"t": t["nome"], "sub": t["desc"], "kind": "trofeu", "nivel": t["nivel"], "ganho": bool(t["ganho"]),
               "novo": bool(t["ganho"]) and inicio > 0 and t["ganho"] >= inicio} for t in lst]
-    return d.get("ganhos", 0), d.get("total", 0), items
+    return d.get("ganhos", 0), d.get("total", 0), items, d.get("nivel") or {}
 
 
 ICONE_NOTIF = {"central": "download", "controle": "pad", "usb": "usb", "pendrive": "drive", "jogo": "disc",
@@ -657,11 +657,15 @@ class Home:
                 jogo.append(("shot_post", {"t": "Publicar captura na SkyNetwork", "sub": "Os amigos veem na Atividade"}))
         if pid:
             jogo.append(("close", {"t": "Fechar jogo", "sub": "O que não foi salvo no jogo será perdido"}))
-        ganhos, total, trof = trophies()
+        ganhos, total, trof, nv = trophies()
         trof_items = [("trofeu", it) for it in trof] or [("nada", {"t": "Nenhum troféu ainda", "kind": "info"})]
         if total:
-            trof_items.insert(0, ("nada", {"t": f"{ganhos} de {total} troféus", "kind": "info",
-                                           "sub": f"{round(100 * ganhos / total)}% conquistados neste perfil"}))
+            sub = f"{round(100 * ganhos / total)}% conquistados neste perfil"
+            if nv:   # 11/dez: nível e estrelas (a mesma conta da janela Troféus do console)
+                e = int(nv.get("estrelas", 1))
+                sub = (f"Nível {nv.get('nivel', 1)} {'★' * e}{'☆' * (5 - e)}  ·  "
+                       f"faltam {int(nv.get('prox', 0)) - int(nv.get('pontos', 0))} pts para o próximo  ·  " + sub)
+            trof_items.insert(0, ("nada", {"t": f"{ganhos} de {total} troféus", "kind": "info", "sub": sub}))
         self.cats = [
             {"id": "jogo", "title": "Jogo", "icon": "pad", "items": jogo},
             {"id": "trofeus", "title": "Troféus", "icon": "trophy", "items": trof_items},

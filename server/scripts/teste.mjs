@@ -161,6 +161,9 @@ try {
   sb = await api("POST", "/api/sync", { ...B, corpo: {} });
   ok(sb.dados.trofeus.length === 2 && sb.dados.trofeus[0].de.apelido === "Sky 2", "B vê os troféus de A");
   ok((await api("GET", `/api/trofeus?perfil=${idA}`, { ...B })).dados.trofeus.length === 2, "B compara troféus com A");
+  const rk = (await api("GET", "/api/trofeus/ranking", { ...B })).dados.ranking;
+  ok(rk.length === 2 && rk[0].id === idA && rk[0].pontos === 60 && rk[0].nivel === 4 && rk[0].contagem.ouro === 1
+    && rk[0].posicao === 1 && rk[1].eu === true && rk[1].nivel === 1, "ranking de troféus: A (nível 4) na frente de B");
 
   // ---------------------------------------------------------------- mesmo perfil em dois consoles
   const cod = await api("POST", "/api/perfis/codigo", { ...A });
