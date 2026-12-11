@@ -33,6 +33,7 @@ skystation/
 │   ├── diag.sh       diagnóstico do boot (comando skystation-diag)
 │   ├── expandir.sh   ocupa a mídia inteira após clonar (comando skystation-expandir)
 │   ├── tamanho.sh / enxugar.sh   medir e enxugar o sistema antes de gerar imagem p/ pendrive pequeno
+│   ├── demo.sh       versão DEMO p/ pendrive de 4 ou 8 GB, gerada do sistema rodando (skystation-demo)
 │   ├── diag-controle.sh          diagnóstico de controles/USB/Bluetooth (skystation-diag-controle)
 │   ├── atualizar.sh  "deploy": copia console/ para /opt/skystation
 │   └── skystation-atualizar.sh   comando skystation-atualizar (VM: pasta compartilhada; notebook: GitHub)
@@ -97,6 +98,31 @@ Na VM também valem as pastas `roms/ps1` e `roms/ps2` dentro da pasta compartilh
 
 **Jogo de PC antigo:** pasta em `~/skystation/games/<nome>/` com os arquivos do jogo e um
 `game.json` com `"type": "windows"` e `"exec": "sky-wine Jogo.exe"`.
+
+## Versão DEMO para pendrive de 4 ou 8 GB (13.57)
+
+Para um amigo testar o SkyStation no PC dele com um pendrive pequeno. Gerada a partir do SkyStation
+que está rodando (o original não muda nada). No console (Ctrl+Alt+F2, usuário `sky`):
+
+```
+sudo skystation-demo 8        # pendrive de 8 GB (com PS2, PS3, Xbox 360, Wii U, Vita, PS4 e Xbox)
+sudo skystation-demo 4        # pendrive de 4 GB (sem esses emuladores grandes e sem o Chromium)
+sudo skystation-demo 8 --xz   # também gera o .img.xz, menor para mandar pela internet
+```
+
+A imagem vai para `SKYROMS/demo/skystation-demo-<N>gb.img` (no Windows: `D:\SkyStation\SKYROMS\demo`),
+com um `LEIA-ME` e a lista do que mais pesa. Grave com o Rufus (modo DD). No primeiro boot a demo cresce
+sozinha até ocupar o pendrive inteiro. Se não couber, o comando avisa e não gera a imagem.
+
+- **Vai junto:** o sistema inteiro (launcher, temas, SkyNetwork, SkyStore, Central web), os jogos
+  originais (Dead Zone, Sky Dodge, Sky Snake) e o RetroArch com todos os núcleos. Não precisa do HD SKYROMS.
+- **Fica de fora (sempre):** jogos, BIOS e firmwares, saves, capturas, perfis e troféus, a conta da
+  SkyNetwork e a do RPCN, senhas de Wi-Fi, Bluetooth pareado, Steam/Heroic/GeForce NOW (Flatpak), jogos
+  de PC, Wine, caches, logs, manuais e traduções que não são português/inglês.
+- **Volta pela SkyStore** (com internet): qualquer emulador ou app que ficou de fora.
+- **Jogos na demo:** um pendrive exFAT com o rótulo SKYROMS, ou uma pasta `SKYROMS` na raiz do HD do PC.
+- Mesmos UUIDs do pendrive original (o boot funciona sem recriar nada): não ligue os dois pendrives no
+  mesmo PC ao mesmo tempo.
 
 ## Pendrive de jogos (SKYROMS)
 
