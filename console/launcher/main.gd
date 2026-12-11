@@ -21,7 +21,7 @@ const MUTED := Color("a9b6d8")
 const DIM := Color("6d7ba3")
 
 const TYPE_NAMES := {
-	"autoral": "Jogo autoral", "retro": "Retrô", "windows": "Jogo de PC (Windows)",
+	"autoral": "Original SkyStation", "retro": "Retrô", "windows": "Jogo de PC (Windows)",
 	"linux": "Jogo para Linux", "ferramenta": "Ferramenta", "app": "Aplicativo",
 }
 const ROM_SYSTEMS := {
@@ -203,6 +203,31 @@ var quit_at: float = -1.0
 var theme_key: String = "auto"
 # Design 2.0 (dez/2026): o estilo da tela inicial (estilos.gd). "ps3" é a XMB original, guardada como tema.
 const Estilos = preload("res://estilos.gd")
+# 11/dez: desfoque gaussiano atrás das janelas por cima do menu ("quem está usando", Y, avisos, troféus…).
+# Um ColorRect lê o que já foi desenhado na tela e borra; a camada de cima desenha a janela nítida.
+const DESFOQUE_SHADER := """
+shader_type canvas_item;
+uniform sampler2D tela : hint_screen_texture, filter_linear_mipmap;
+uniform float forca = 0.0;     // 0 = nítido, 1 = desfoque inteiro
+uniform float raio = 9.0;      // em pixels (tela 1280x720)
+uniform vec4 tinta : source_color = vec4(0.02, 0.03, 0.08, 0.45);
+void fragment() {
+	vec2 px = SCREEN_PIXEL_SIZE * raio * forca;
+	float lod = 1.6 * forca;
+	vec3 soma = textureLod(tela, SCREEN_UV, lod).rgb * 0.16;
+	float peso = 0.16;
+	// dois anéis de 8 amostras: pesos de uma gaussiana (sigma ~ raio/2)
+	for (int i = 0; i < 8; i++) {
+		float ang = float(i) * 0.785398 + 0.3927;
+		vec2 d = vec2(cos(ang), sin(ang));
+		soma += textureLod(tela, SCREEN_UV + d * px, lod).rgb * 0.075;
+		soma += textureLod(tela, SCREEN_UV + d * px * 2.1, lod).rgb * 0.03;
+		peso += 0.105;
+	}
+	vec3 cor = soma / peso;
+	COLOR = vec4(mix(cor, tinta.rgb, tinta.a * forca), forca);
+}
+"""
 const CORES := [["Padrão do estilo", ""], ["Ciano", "22d3ee"], ["Âmbar", "ffb020"], ["Lima", "c6f432"],
 	["Magenta", "ff4fd8"], ["Violeta", "8b5cf6"], ["Laranja", "ff7a1a"], ["Vermelho", "e8361f"], ["Branco", "f2f6ff"]]
 var estilo: String = Estilos.PADRAO
@@ -426,6 +451,8 @@ func _ready() -> void:
 	bg_mat.set_shader_parameter("strands", 5 if low_gfx else 11)
 	bg_mat.set_shader_parameter("sparkle", 0.0 if low_gfx else 1.0)
 
+	_cria_desfoque()
+
 	sounds_on = not FileAccess.file_exists(conf_dir + "/sons.off")
 	theme_key = _read_text(conf_dir + "/tema", "auto")
 	if not THEME_ORDER.has(theme_key):
@@ -456,6 +483,65 @@ func _ready() -> void:
 		intro_t = INTRO_LEN
 	else:
 		_play("chime")
+
+
+var desfoque: ColorRect = null
+var desfoque_mat: ShaderMaterial = null
+var camada: Control = null   # as janelas por cima do desfoque
+
+
+func _cria_desfoque() -> void:
+	var sh := Shader.new()
+	sh.code = DESFOQUE_SHADER
+	desfoque_mat = ShaderMaterial.new()
+	desfoque_mat.shader = sh
+	desfoque = ColorRect.new()
+	desfoque.set_anchors_preset(Control.PRESET_FULL_RECT)
+	desfoque.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	desfoque.material = desfoque_mat
+	desfoque.visible = false
+	add_child(desfoque)
+	camada = Control.new()
+	camada.set_anchors_preset(Control.PRESET_FULL_RECT)
+	camada.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	camada.draw.connect(_draw_camada)
+	add_child(camada)
+
+
+func _janela_t() -> float:
+	# o quanto há de janela aberta por cima do menu (0 a 1): é o quanto o fundo borra
+	if running_pid != -1 or ui_alpha <= 0.0:
+		return 0.0
+	var v: float = maxf(maxf(quem_t, picker_t if not picker.is_empty() else 0.0), maxf(notif_t, trof_t))
+	v = maxf(v, panel_t)
+	if busy_msg != "" and not (store_open and job_tool == "sky-store"):
+		v = 1.0
+	return clampf(v, 0.0, 1.0)
+
+
+func _draw_camada() -> void:
+	var w := size.x
+	var h := size.y
+	if running_pid != -1 or ui_alpha <= 0.0:
+		return
+	if (settings != null and settings.visible) or (hub != null and hub.visible):
+		return
+	_cv = camada
+	if not (viewer_open or recv_open or not storage_data.is_empty()):
+		if store_t < 1.0:
+			if panel_t > 0.0:
+				_draw_panel(w, h)
+			if picker_t > 0.0 and not picker.is_empty():
+				_draw_picker(w, h)
+		if trof_t > 0.0:
+			_draw_trof(w, h)
+	if notif_t > 0.0:
+		_draw_notifs(w, h)
+	if quem_t > 0.0:
+		_draw_quem(w, h)
+	if busy_msg != "" and not (store_open and job_tool == "sky-store"):
+		_draw_busy(w, h)
+	_cv = self
 
 
 func _ajusta_fundo() -> void:
@@ -770,6 +856,9 @@ func _handle_input(delta: float) -> void:
 		elif sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] == "sistema":
 			_play("back")
 			_sys_entrar("")
+		elif jogos_sys != "" and not cats.is_empty() and cats[cat]["id"] == "jogos":
+			_play("back")
+			_jogos_entrar("")
 	elif Input.is_action_just_pressed("sky_accept"):
 		if panel_open:
 			_panel_choose()
@@ -1136,8 +1225,8 @@ func _draw_game_art(w: float, h: float, a: float) -> void:
 		_draw_cover(art_prev, full, art_prev_a * 0.85 * a)
 	if art_tex != null and art_a > 0.01:
 		_draw_cover(art_tex, full, art_a * (0.45 if art_is_cover else 0.85) * a)
-	draw_texture_rect(shade_h, full, false, Color(1, 1, 1, s * a))
-	draw_texture_rect(shade_v, full, false, Color(1, 1, 1, s * a))
+	_cv.draw_texture_rect(shade_h, full, false, Color(1, 1, 1, s * a))
+	_cv.draw_texture_rect(shade_v, full, false, Color(1, 1, 1, s * a))
 
 
 func _draw_ficha(w: float, h: float, a: float) -> void:
@@ -1166,7 +1255,7 @@ func _draw_ficha(w: float, h: float, a: float) -> void:
 	_rrect(Rect2(x0 - 28, y - 34, pw + 56, alto), Color(0, 0, 0, 0.42 * fa), 22, Color(1, 1, 1, 0.08 * fa), 1)
 	_text("  ·  ".join(linha1).to_upper(), Vector2(x0, y), 14, Color(MUTED, fa), true, pw)
 	y += 14.0
-	draw_multiline_string(font_bold, Vector2(x0, y + 28), titulo, HORIZONTAL_ALIGNMENT_LEFT, pw, 30, 2, Color(WHITE, fa))
+	_cv.draw_multiline_string(font_bold, Vector2(x0, y + 28), titulo, HORIZONTAL_ALIGNMENT_LEFT, pw, 30, 2, Color(WHITE, fa))
 	y += ts.y + 18.0
 	var bx := x0
 	if f.get("nota") != null and int(f["nota"]) > 0:
@@ -1183,7 +1272,7 @@ func _draw_ficha(w: float, h: float, a: float) -> void:
 		var txt := "Testado no SkyStation: " + str(nomes.get(sit, sit))
 		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 40.0
 		_rrect(Rect2(bx, y, tw, 34), Color(0, 0, 0, 0.45 * fa), 17, Color(c, 0.7 * fa), 1)
-		draw_circle(Vector2(bx + 17, y + 17), 5.0, Color(c, fa))
+		_cv.draw_circle(Vector2(bx + 17, y + 17), 5.0, Color(c, fa))
 		_text(txt, Vector2(bx + 30, y + 23), 15, Color(WHITE, fa))
 	var generos: Array = f.get("generos", []) if typeof(f.get("generos")) == TYPE_ARRAY else []
 	y += 34.0 + 14.0
@@ -1191,7 +1280,7 @@ func _draw_ficha(w: float, h: float, a: float) -> void:
 		_text("  ·  ".join(PackedStringArray(generos.map(func(x): return str(x)))), Vector2(x0, y + 14), 15,
 			Color(accent.lightened(0.3), fa), false, pw)
 		y += 24.0
-	draw_multiline_string(font, Vector2(x0, y + 18), resumo, HORIZONTAL_ALIGNMENT_LEFT, pw, 17, linhas_max, Color(WHITE, 0.88 * fa))
+	_cv.draw_multiline_string(font, Vector2(x0, y + 18), resumo, HORIZONTAL_ALIGNMENT_LEFT, pw, 17, linhas_max, Color(WHITE, 0.88 * fa))
 	y += rs.y + 14.0
 	var modos: Array = f.get("modos", []) if typeof(f.get("modos")) == TYPE_ARRAY else []
 	var rodape: PackedStringArray = []
@@ -1200,7 +1289,7 @@ func _draw_ficha(w: float, h: float, a: float) -> void:
 	if _nulo(f.get("nota_skystation")) != "":
 		rodape.append(_nulo(f.get("nota_skystation")))
 	if not rodape.is_empty():
-		draw_multiline_string(font, Vector2(x0, y + 14), "   |   ".join(rodape), HORIZONTAL_ALIGNMENT_LEFT, pw, 14, 2,
+		_cv.draw_multiline_string(font, Vector2(x0, y + 14), "   |   ".join(rodape), HORIZONTAL_ALIGNMENT_LEFT, pw, 14, 2,
 			Color(DIM.lightened(0.25), fa))
 
 
@@ -1709,18 +1798,13 @@ func _act(title: String, sub: String, action: String, glyph: String, color: Colo
 func _build_cats() -> void:
 	var c_sys := {"id": "sistema", "title": "Sistema", "icon": "gear", "items": []}
 	var c_games := {"id": "jogos", "title": "Jogos", "icon": "pad", "items": []}
-	var c_ps1 := {"id": "ps1", "title": "PS1", "icon": "ps1", "items": []}
-	var c_ps2 := {"id": "ps2", "title": "PS2", "icon": "ps2", "items": []}
-	var c_ps3 := {"id": "ps3", "title": "PS3", "icon": "ps3", "items": []}
-	var c_psp := {"id": "psp", "title": "PSP", "icon": "psp", "items": []}
-	var c_snes := {"id": "snes", "title": "SNES", "icon": "cartS", "items": []}
-	var c_n64 := {"id": "n64", "title": "N64", "icon": "cart64", "items": []}
-	var by_sys := {"ps1": c_ps1, "ps2": c_ps2, "snes": c_snes, "n64": c_n64, "psp": c_psp, "ps3": c_ps3}
-	var c_extra: Array = []
-	for sid in EXTRA_SYS:
-		var ce := {"id": sid, "title": ROM_SYSTEMS[sid]["badge"], "icon": ROM_SYSTEMS[sid]["icon"], "items": []}
-		by_sys[sid] = ce
-		c_extra.append(ce)
+	# 11/dez: os consoles saíram da barra de categorias e entraram em Jogos, agrupados por empresa
+	# (Sony, Nintendo, Sega, Microsoft). by_sys guarda a lista de jogos de cada sistema.
+	var by_sys := {}
+	for sid in ROM_SYSTEMS:
+		by_sys[sid] = {"id": sid, "items": []}
+	var originais: Array = []   # DeadZone, SkyDodge, SkySnake…: com o selo SkyStation
+	var discos: Array = []
 	var c_pc := {"id": "pc", "title": "PC", "icon": "pc", "items": []}
 	var c_apps := {"id": "apps", "title": "Apps", "icon": "apps", "items": []}
 	var c_power := {"id": "energia", "title": "Energia", "icon": "power", "items": []}
@@ -1734,13 +1818,16 @@ func _build_cats() -> void:
 		var it := _game_item(g)
 		match str(g["type"]):
 			"retro":
-				by_sys.get(g["sys"], c_ps1)["items"].append(it)
+				by_sys.get(g["sys"], by_sys["ps1"])["items"].append(it)
 				if g.get("disco", false):
-					c_games["items"].insert(0, it)  # como no PS3: o disco aparece no topo de Jogos
+					discos.append(it)  # como no PS3: o disco aparece no topo de Jogos
 			"windows":
 				c_pc["items"].append(it)
 			"app", "ferramenta":
 				c_apps["items"].append(it)
+			"autoral":
+				it["original"] = true
+				originais.append(it)
 			_:
 				c_games["items"].append(it)
 
@@ -1748,12 +1835,12 @@ func _build_cats() -> void:
 	var hd_estado := _read_text("/run/skystation/skyroms-hd", "")
 	if hd_estado.contains("estado=bitlocker"):
 		hint_roms += "  (o HD do PC está criptografado com BitLocker: desative-o no Windows para o SkyStation ler)"
-	if c_ps1["items"].is_empty():
-		c_ps1["items"].append(_act("Nenhum jogo de PS1", hint_roms % "ps1", "", "disc"))
-	if c_ps2["items"].is_empty():
-		c_ps2["items"].append(_act("Nenhum jogo de PS2", hint_roms % "ps2", "", "disc"))
-	if c_games["items"].is_empty():
-		c_games["items"].append(_act("Nenhum jogo", "Pastas com game.json em ~/skystation/games", "", "pad"))
+	for sid in by_sys:
+		if by_sys[sid]["items"].is_empty() and JOGOS_SEMPRE.has(sid):
+			var dica: String = hint_roms % sid
+			if sid == "ps3" and ps3_info.get("emulador", false) and not ps3_info.get("firmware", false) and not ps3_info.get("pup", false):
+				dica = "Envie o PS3UPDAT.PUP pela Central web (Sistema: Firmware do PS3). " + dica
+			by_sys[sid]["items"].append(_act("Nenhum jogo de " + str(ROM_SYSTEMS[sid]["badge"]), dica, "", "disc"))
 
 	c_sys["items"] = [
 		_act("Trocar de usuário", "Agora: " + profile_name + ("  +  " + jogador2_nome if jogador2_nome != "" else "") +
@@ -1790,7 +1877,7 @@ func _build_cats() -> void:
 	sys_todos = c_sys["items"]
 	c_sys["items"] = _sys_visiveis()
 	# Favoritos (Fase 6.1) primeiro em cada lista, na mesma ordem de antes
-	for c in [c_games, c_ps1, c_ps2, c_ps3, c_psp, c_snes, c_n64, c_pc] + c_extra:
+	for c in [c_games, c_pc] + by_sys.values():
 		var fav_items: Array = c["items"].filter(func(i): return i.get("fav", false))
 		if not fav_items.is_empty():
 			c["items"] = fav_items + c["items"].filter(func(i): return not i.get("fav", false))
@@ -1828,13 +1915,16 @@ func _build_cats() -> void:
 	cats = [c_sys]
 	if not c_recent["items"].is_empty():
 		cats.append(c_recent)
-	cats += [c_games, c_ps1, c_ps2]
-	if c_ps3["items"].is_empty() and ps3_info.get("emulador", false):
-		var falta := "Envie o PS3UPDAT.PUP pela Central web (Sistema: Firmware do PS3). " if not ps3_info.get("firmware", false) and not ps3_info.get("pup", false) else ""
-		c_ps3["items"].append(_act("Nenhum jogo de PS3", falta + "Jogos: pasta do disco ou .iso em ~/skystation/roms/ps3 ou SKYROMS/ps3", "", "disc"))
-	for c in [c_ps3, c_psp, c_snes, c_n64] + c_extra:   # só aparecem quando há jogos
-		if not c["items"].is_empty():
-			cats.append(c)
+	jogos_por_sys = {}
+	for sid in by_sys:
+		jogos_por_sys[sid] = by_sys[sid]["items"]
+	jogos_raiz = discos + originais + c_games["items"] + _jogos_sistemas()
+	if jogos_sys != "" and not jogos_por_sys.has(jogos_sys):
+		jogos_sys = ""
+	c_games["items"] = _jogos_visiveis()
+	if jogos_sys != "":
+		c_games["title"] = str(ROM_SYSTEMS[jogos_sys]["badge"])
+	cats.append(c_games)
 	if not c_pc["items"].is_empty():
 		cats.append(c_pc)
 	cats.append(c_apps)
@@ -2018,6 +2108,90 @@ func _sys_entrar(gid: String) -> void:
 				item_smooth = float(sel)
 
 
+# ---------------------------------------------------------------- 11/dez: Jogos por empresa
+# Os consoles eram uma categoria cada um na barra (PS1, PS2, PS3, PSP, SNES, N64, GC…). Agora ficam dentro de
+# Jogos, em ordem de empresa: primeiro o disco no leitor e os originais SkyStation, depois um item por sistema.
+# A entra no sistema (a lista de jogos dele) e B ou "Voltar" sai, como os grupos do Sistema.
+const EMPRESAS := [
+	["Sony", ["ps1", "ps2", "ps3", "ps4", "psp", "vita"]],
+	["Nintendo", ["nes", "snes", "n64", "gc", "wii", "wiiu", "switch", "gb", "gba", "nds", "3ds"]],
+	["Sega", ["md", "saturn", "dc"]],
+	["Microsoft", ["xbox", "x360"]],
+]
+# aparecem mesmo sem jogos (com a dica de onde copiar); os outros só quando há jogos
+const JOGOS_SEMPRE := ["ps1", "ps2", "ps3", "ps4", "psp", "vita", "snes", "n64", "wiiu", "saturn", "dc"]
+const SYS_GLIFO := {"ps1": "ps1", "ps2": "ps2", "ps3": "ps3", "psp": "psp", "vita": "vita", "snes": "cartS", "n64": "cart64"}
+var jogos_por_sys: Dictionary = {}   # sistema -> itens dos jogos
+var jogos_raiz: Array = []           # o que Jogos mostra fora de um sistema
+var jogos_sys: String = ""           # sistema aberto dentro de Jogos ("" = a raiz)
+var jogos_sel_sys: Dictionary = {}   # sistema -> último jogo em foco
+
+
+func _empresa(sid: String) -> String:
+	for e in EMPRESAS:
+		if e[1].has(sid):
+			return e[0]
+	return ""
+
+
+func _jogos_n(sid: String) -> int:
+	var n := 0
+	for it in jogos_por_sys.get(sid, []):
+		if str(it.get("kind", "")) == "game":
+			n += 1
+	return n
+
+
+func _jogos_sistemas() -> Array:
+	var out: Array = []
+	for e in EMPRESAS:
+		for sid in e[1]:
+			var lista: Array = jogos_por_sys.get(sid, [])
+			if lista.is_empty():
+				continue
+			var n := _jogos_n(sid)
+			var sd: Dictionary = ROM_SYSTEMS[sid]
+			var cs := Color(str(sd["color"]))
+			if cs.get_luminance() > 0.7:   # PS3 e DS são quase brancos: a caixa fica cinza-azulada
+				cs = cs.darkened(0.55)
+			var it := _act(str(sd["name"]), "%s  ·  %s" % [e[0], ("%d jogo%s" % [n, "" if n == 1 else "s"]) if n > 0 else "nenhum jogo ainda"],
+				"jogos:" + sid, str(SYS_GLIFO.get(sid, sd.get("icon", "disc"))), cs)
+			it["empresa"] = e[0]
+			it["sistema"] = sid
+			out.append(it)
+	return out
+
+
+func _jogos_visiveis() -> Array:
+	if jogos_sys == "":
+		if jogos_raiz.is_empty():
+			return [_act("Nenhum jogo", "Pastas com game.json em ~/skystation/games", "", "pad")]
+		return jogos_raiz
+	var lista: Array = jogos_por_sys.get(jogos_sys, []).duplicate()
+	lista.append(_act("Voltar", "Volta para Jogos (B também volta)", "jogos:", "refresh"))
+	return lista
+
+
+func _jogos_entrar(sid: String) -> void:
+	var antes := jogos_sys
+	for c in cats:
+		if c["id"] != "jogos":
+			continue
+		if antes != "":
+			jogos_sel_sys[antes] = int(item_sel.get("jogos", 0))
+		jogos_sys = sid
+		c["items"] = _jogos_visiveis()
+		c["title"] = "Jogos" if sid == "" else str(ROM_SYSTEMS[sid]["badge"])
+		var sel := int(jogos_sel_sys.get(sid, 0)) if sid != "" else 0
+		if sid == "":   # ao sair, o foco volta para o sistema de onde veio
+			for i in c["items"].size():
+				if str(c["items"][i].get("action", "")) == "jogos:" + antes:
+					sel = i
+		item_sel["jogos"] = clampi(sel, 0, maxi(0, c["items"].size() - 1))
+		if not cats.is_empty() and cats[cat]["id"] == "jogos":
+			item_smooth = float(item_sel["jogos"])
+
+
 # ---------------------------------------------------------------- ações
 
 func _activate() -> void:
@@ -2068,6 +2242,10 @@ func _activate() -> void:
 		return
 	if action.begins_with("grupo:"):
 		_sys_entrar(action.substr(6))
+		return
+	if action.begins_with("jogos:"):
+		_play("accept")
+		_jogos_entrar(action.substr(6))
 		return
 	if action.begins_with("goto:"):
 		painel_sel = -1
@@ -2918,7 +3096,7 @@ func _draw_picker(w: float, h: float) -> void:
 	var bh := 86.0 + step * opts.size()
 	var x := w * 0.5 - bw * 0.5
 	var y := clampf(h * 0.5 - bh * 0.5, 40.0, h - bh - 40.0) + (1.0 - e) * 24.0
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.45 * e))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.45 * e))
 	_rrect(Rect2(x, y, bw, bh), Color(palette[1].darkened(0.45), 0.97 * e), 16, Color(accent, 0.45 * e), 1)
 	_text(str(picker["title"]), Vector2(x + 32, y + 46), 22, Color(WHITE, e), true)
 	for i in opts.size():
@@ -2927,7 +3105,7 @@ func _draw_picker(w: float, h: float) -> void:
 		var atual: bool = opts[i][1] == picker["cur"]
 		if on:
 			_rrect(Rect2(x + 16, yy, bw - 32, step - 8), Color(accent, 0.22 * e), 10, Color(accent, 0.6 * e), 1)
-		draw_circle(Vector2(x + 40, yy + (step - 8) * 0.5), 6.0, Color(accent if atual else MUTED, (1.0 if atual else 0.35) * e))
+		_cv.draw_circle(Vector2(x + 40, yy + (step - 8) * 0.5), 6.0, Color(accent if atual else MUTED, (1.0 if atual else 0.35) * e))
 		_text(str(opts[i][0]), Vector2(x + 62, yy + 30), 19, Color(WHITE if on else MUTED, e), on)
 
 
@@ -3694,7 +3872,7 @@ func _on_job_line(line: String) -> void:
 
 
 func _draw_receive(w: float, h: float) -> void:
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
 	var r := Rect2(w * 0.12, h * 0.14, w * 0.76, h * 0.72)
 	_rrect(r, Color(palette[1].darkened(0.3), 0.94), 22, Color(accent, 0.45), 1)
 	var x := r.position.x + 48.0
@@ -3730,12 +3908,12 @@ func _draw_receive(w: float, h: float) -> void:
 		var side := minf(r.size.y * 0.42, 230.0)
 		var cell := floorf(side / n)
 		var q0 := Vector2(r.end.x - 48.0 - cell * n, r.position.y + 44.0)
-		draw_rect(Rect2(q0 - Vector2(10, 10), Vector2(cell * n + 20, cell * n + 20)), Color.WHITE)
+		_cv.draw_rect(Rect2(q0 - Vector2(10, 10), Vector2(cell * n + 20, cell * n + 20)), Color.WHITE)
 		for iy in n:
 			var row := str(recv_qr[iy])
 			for ix in row.length():
 				if row[ix] == "1":
-					draw_rect(Rect2(q0.x + ix * cell, q0.y + iy * cell, cell, cell), Color.BLACK)
+					_cv.draw_rect(Rect2(q0.x + ix * cell, q0.y + iy * cell, cell, cell), Color.BLACK)
 		_text("ou aponte a câmera", Vector2(q0.x - 10, q0.y + cell * n + 34), 15, MUTED, false, cell * n + 20,
 			HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -3774,7 +3952,7 @@ func _gb(b: float) -> String:
 
 
 func _draw_storage(w: float, h: float) -> void:
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
 	var r := Rect2(w * 0.12, h * 0.14, w * 0.76, h * 0.72)
 	_rrect(r, Color(palette[1].darkened(0.3), 0.94), 22, Color(accent, 0.45), 1)
 	var x := r.position.x + 48.0
@@ -3793,13 +3971,13 @@ func _draw_storage(w: float, h: float) -> void:
 	for i in items.size():
 		var seg := bw * float(items[i][1]) / total
 		if seg >= 1.0:
-			draw_rect(Rect2(px, y, seg, 26), Color.from_string(STORAGE_COLORS[i % STORAGE_COLORS.size()], WHITE))
+			_cv.draw_rect(Rect2(px, y, seg, 26), Color.from_string(STORAGE_COLORS[i % STORAGE_COLORS.size()], WHITE))
 		px += seg
 	y += 58.0
 	for i in items.size():
 		var col := Color.from_string(STORAGE_COLORS[i % STORAGE_COLORS.size()], WHITE)
 		var cx := x + (i % 2) * bw * 0.5
-		draw_rect(Rect2(cx, y - 14, 14, 14), col)
+		_cv.draw_rect(Rect2(cx, y - 14, 14, 14), col)
 		_text("%s   %s" % [str(items[i][0]), _gb(float(items[i][1]))], Vector2(cx + 26, y), 18, MUTED)
 		if i % 2 == 1 or i == items.size() - 1:
 			y += 32.0
@@ -3812,7 +3990,7 @@ func _draw_storage(w: float, h: float) -> void:
 			"" if skyroms_rw else "  ·  só leitura"], Vector2(x, y), 20, WHITE)
 		y += 18.0
 		_rrect(Rect2(x, y, bw, 18), Color(1, 1, 1, 0.08), 6)
-		draw_rect(Rect2(x, y, bw * (st - sf) / st, 18), accent)
+		_cv.draw_rect(Rect2(x, y, bw * (st - sf) / st, 18), accent)
 	if bool(storage_data.get("limpando", false)):
 		_text("Liberando espaço…", Vector2(x, r.end.y - 28), 15, accent.lightened(0.3))
 	else:
@@ -4063,7 +4241,7 @@ func _estrela5(c: Vector2, r: float, col: Color) -> void:
 	for k in 10:
 		var ang := -PI / 2.0 + k * PI / 5.0
 		pts.append(c + Vector2(cos(ang), sin(ang)) * (r if k % 2 == 0 else r * 0.45))
-	draw_colored_polygon(pts, col)
+	_cv.draw_colored_polygon(pts, col)
 
 
 func _estrelas(c: Vector2, r: float, n: int, col: Color, a: float) -> void:
@@ -4086,7 +4264,7 @@ func _trof_thumb(path: String) -> Texture2D:
 
 func _draw_trof(w: float, h: float) -> void:
 	var e := trof_t * trof_t * (3.0 - 2.0 * trof_t)
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.6 * e))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.6 * e))
 	var pw := minf(1120.0, w - 100.0)
 	var ph := minf(640.0, h - 80.0)
 	var r := Rect2((w - pw) / 2.0, (h - ph) / 2.0 + 24.0 * (1.0 - e), pw, ph)
@@ -4111,14 +4289,14 @@ func _draw_trof(w: float, h: float) -> void:
 	var cy := y0 + 172.0
 	var rr := 64.0
 	_glow(Vector2(cx, cy), 140.0, Color(cor, 0.35 * e))
-	draw_circle(Vector2(cx, cy), rr, Color(0, 0, 0, 0.35 * e))
+	_cv.draw_circle(Vector2(cx, cy), rr, Color(0, 0, 0, 0.35 * e))
 	var pts := float(nv.get("pontos", 0))
 	var base := float(nv.get("base", 0))
 	var prox := maxf(base + 1.0, float(nv.get("prox", 1)))
 	var frac := clampf((pts - base) / (prox - base), 0.0, 1.0)
-	draw_arc(Vector2(cx, cy), rr, 0.0, TAU, 72, Color(1, 1, 1, 0.1 * e), 8.0, true)
+	_cv.draw_arc(Vector2(cx, cy), rr, 0.0, TAU, 72, Color(1, 1, 1, 0.1 * e), 8.0, true)
 	if frac > 0.0:
-		draw_arc(Vector2(cx, cy), rr, -PI / 2.0, -PI / 2.0 + TAU * frac, 72, Color(cor, e), 8.0, true)
+		_cv.draw_arc(Vector2(cx, cy), rr, -PI / 2.0, -PI / 2.0 + TAU * frac, 72, Color(cor, e), 8.0, true)
 	_text("NÍVEL", Vector2(cx - 80, cy - 18), 13, Color(MUTED, e), true, 160, HORIZONTAL_ALIGNMENT_CENTER)
 	_text(str(n), Vector2(cx - 80, cy + 28), 48, Color(WHITE, e), true, 160, HORIZONTAL_ALIGNMENT_CENTER)
 	_estrelas(Vector2(cx, cy + rr + 30), 12.0, int(nv.get("estrelas", 1)), cor, e)
@@ -4169,7 +4347,7 @@ func _draw_trof(w: float, h: float) -> void:
 			Color(Color("#ffd24a") if pos == 1 else MUTED, e), true, 40, HORIZONTAL_ALIGNMENT_CENTER)
 		var av := _nulo(p.get("avatar"))
 		var ac := Vector2(lr.position.x + 76, lr.position.y + lr.size.y / 2.0)
-		draw_circle(ac, 18.0, Color(Color.from_string(_nulo(p.get("cor")), accent), 0.25 * e))
+		_cv.draw_circle(ac, 18.0, Color(Color.from_string(_nulo(p.get("cor")), accent), 0.25 * e))
 		if av != "" and _avatar_tex(av) != null:
 			_icon("avatar:" + av, ac, 34.0, Color(1, 1, 1, e))
 		else:
@@ -4358,7 +4536,7 @@ func _make_glow() -> void:
 func _glow(c: Vector2, radius: float, col: Color) -> void:
 	if modo_leve:
 		return
-	draw_texture_rect(glow_tex, Rect2(c - Vector2(radius, radius), Vector2(radius, radius) * 2.0), false, col)
+	_cv.draw_texture_rect(glow_tex, Rect2(c - Vector2(radius, radius), Vector2(radius, radius) * 2.0), false, col)
 
 
 func _sb(key: String, col: Color, radius: int, border: Color = Color(0, 0, 0, 0), bw: int = 0) -> StyleBoxFlat:
@@ -4400,6 +4578,12 @@ func _text_shadow(s: String, pos: Vector2, fsize: int, col: Color, bold: bool = 
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
+	if camada != null:
+		var jt := _janela_t()
+		desfoque.visible = jt > 0.001 and not low_gfx
+		if desfoque.visible:
+			desfoque_mat.set_shader_parameter("forca", jt * jt * (3.0 - 2.0 * jt))
+		camada.queue_redraw()
 	if running_pid != -1:
 		_draw_splash(w, h, 1.0, 1.0)
 		return
@@ -4410,7 +4594,7 @@ func _draw() -> void:
 		return  # Configurações / SkyNetwork abertas: só o fundo de ondas fica atrás delas
 	var a := ui_alpha
 	if not fundo.is_empty():
-		draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.32 * a))
+		_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.32 * a))
 	if viewer_open:
 		_draw_viewer(w, h)
 	elif recv_open:
@@ -4427,18 +4611,10 @@ func _draw() -> void:
 				_draw_footer(w, h, a)
 			else:
 				est.desenhar(estilo, w, h, a)
-			if panel_t > 0.0:
-				_draw_panel(w, h)
 			if slider_t > 0.0:
 				_draw_slider(w, h)
-			if picker_t > 0.0 and not picker.is_empty():
-				_draw_picker(w, h)
 		if store_t > 0.0:
 			_draw_store(w, h, a)
-		if trof_t > 0.0:
-			_draw_trof(w, h)
-	if notif_t > 0.0:
-		_draw_notifs(w, h)
 	if toast_t > 0.0 and not notif_open:
 		var ta: float = clamp(toast_t, 0.0, 1.0) * a
 		var icon_w := 34.0 if toast_icon != "" else 0.0
@@ -4450,10 +4626,8 @@ func _draw() -> void:
 		_rrect(r, Color(0, 0, 0, 0.62 * ta), 22, Color(accent, 0.55 * ta), 1)
 		if toast_icon != "":
 			_icon(toast_icon, Vector2(r.position.x + 32, r.position.y + 22), 24.0, Color(accent, ta))
-		draw_multiline_string(font, Vector2(r.position.x + 24 + icon_w, r.position.y + 29), toast_msg,
+		_cv.draw_multiline_string(font, Vector2(r.position.x + 24 + icon_w, r.position.y + 29), toast_msg,
 			HORIZONTAL_ALIGNMENT_LEFT, maxw, 18, -1, Color(WHITE, ta))
-	if quem_t > 0.0:
-		_draw_quem(w, h)
 	if dim_t > 0.0:
 		_draw_dim(w, h)
 	if inst_pid != -1 and intro_t >= INTRO_LEN:
@@ -4463,8 +4637,7 @@ func _draw() -> void:
 			_draw_install_pill(w, h)
 	if tr_kind != "":
 		_draw_transicao(w, h)
-	if busy_msg != "" and not (store_open and job_tool == "sky-store"):
-		_draw_busy(w, h)
+
 
 
 func _draw_intro(w: float, h: float) -> void:
@@ -4481,7 +4654,7 @@ func _draw_intro(w: float, h: float) -> void:
 	center.y -= e_out * h * 0.18
 	var la := 1.0 - e_out
 	# fundo da tela de boot sumindo
-	draw_rect(Rect2(0, 0, w, h), Color(Color("040817"), 1.0 - reveal))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(Color("040817"), 1.0 - reveal))
 	if la <= 0.0:
 		return
 	var pulse := 0.85 + 0.15 * sin(intro_t * 3.0)
@@ -4490,9 +4663,9 @@ func _draw_intro(w: float, h: float) -> void:
 	if logo_tex != null:
 		var lsize := logo_tex.get_size() * px * (1.0 - 0.25 * e_out)
 		var r := Rect2(center - lsize / 2.0, lsize)
-		draw_texture_rect(logo_tex, r, false, Color(1, 1, 1, la))
+		_cv.draw_texture_rect(logo_tex, r, false, Color(1, 1, 1, la))
 		if flash > 0.0:
-			draw_texture_rect(logo_tex, r, false, Color(1.4, 1.4, 1.4, 0.35 * flash * la))
+			_cv.draw_texture_rect(logo_tex, r, false, Color(1.4, 1.4, 1.4, 0.35 * flash * la))
 	else:
 		var big := 64
 		var sky_w := font_bold.get_string_size("Sky", HORIZONTAL_ALIGNMENT_LEFT, -1, big).x
@@ -4546,7 +4719,7 @@ func _draw_header(w: float, _h: float, a: float) -> void:
 		var ix := x - ptw - (14.0 if pchg else 4.0)
 		if pchg:   # raio: carregando
 			var b := Vector2(x - ptw + 2, 50)
-			draw_colored_polygon(PackedVector2Array([b + Vector2(1, -9), b + Vector2(-5, 1), b + Vector2(-1, 1),
+			_cv.draw_colored_polygon(PackedVector2Array([b + Vector2(1, -9), b + Vector2(-5, 1), b + Vector2(-1, 1),
 				b + Vector2(-3, 9), b + Vector2(4, -2), b + Vector2(0, -2)]), Color(accent, a))
 		_icon("pad", Vector2(ix - 12, 50), 30.0, Color(WHITE, 0.85 * a))
 		if pads > 1:
@@ -4556,14 +4729,14 @@ func _draw_header(w: float, _h: float, a: float) -> void:
 			var lvl := clampi(int(ceil(cap / 25.0)), 1, 4)
 			for k in 4:
 				var col := Color(accent, a) if k < lvl else Color(WHITE, 0.2 * a)
-				draw_rect(Rect2(ix - 24 + k * 6.5, 68 + (i - 1) * 6, 5, 3), col)
+				_cv.draw_rect(Rect2(ix - 24 + k * 6.5, 68 + (i - 1) * 6, 5, 3), col)
 		x = ix - 12 - 46.0
 	if wifi_q >= 0:
 		var bars: int = 1 + int(clamp(wifi_q, 0, 70) / 18)
 		for i in 4:
 			var bh := 6.0 + i * 5.0
 			var col := Color(WHITE, 0.9 * a) if i < bars else Color(WHITE, 0.25 * a)
-			draw_rect(Rect2(x - 12 + i * 7, 62 - bh, 5, bh), col)
+			_cv.draw_rect(Rect2(x - 12 + i * 7, 62 - bh, 5, bh), col)
 		x -= 46.0
 	if central_on:   # Central web ligada em segundo plano
 		_icon("download", Vector2(x, 50), 26.0, Color(accent, 0.95 * a))
@@ -4645,6 +4818,8 @@ func _draw_item(it: Dictionary, c: Vector2, sel: float, a: float, is_cur: bool) 
 		else:
 			_capa_gerada(r, str(it["title"]), _rotulo_jogo(it.get("game", {})), col, a)
 			_rrect(r, Color(0, 0, 0, 0), 9, Color(1, 1, 1, 0.22 * a + 0.4 * sel * a), 2 if sel > 0.5 else 1)
+		if it.get("original", false):
+			_selo_original(r, a)
 	else:
 		var gcol: Color = it["color"] if it.get("kind", "") == "action" and it["color"].a > 0.0 else WHITE
 		_icon(str(it["glyph"]), c, ih * 0.72, Color(gcol, a * (gcol.a if gcol != WHITE else 1.0)))
@@ -4659,7 +4834,7 @@ func _draw_item(it: Dictionary, c: Vector2, sel: float, a: float, is_cur: bool) 
 	if sel > 0.5 and str(it["sub"]) != "":
 		_text(str(it["sub"]), Vector2(tx, c.y + 24), 16, Color(accent.lightened(0.25), a * sel))
 	if is_cur and sel > 0.8 and str(it.get("desc", "")) != "" and it["kind"] == "game":
-		draw_multiline_string(font, Vector2(tx, c.y + 50), str(it["desc"]), HORIZONTAL_ALIGNMENT_LEFT, maxw - 20, 15, 2,
+		_cv.draw_multiline_string(font, Vector2(tx, c.y + 50), str(it["desc"]), HORIZONTAL_ALIGNMENT_LEFT, maxw - 20, 15, 2,
 			Color(MUTED, a * sel))
 
 
@@ -4688,12 +4863,12 @@ func _draw_shot_item(it: Dictionary, c: Vector2, sel: float, a: float) -> void:
 
 
 func _draw_viewer(w: float, h: float) -> void:
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.92))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.92))
 	if viewer_tex != null:
 		var ts := viewer_tex.get_size()
 		var k: float = minf((w - 80.0) / ts.x, (h - 120.0) / ts.y)
 		var sz := ts * k
-		draw_texture_rect(viewer_tex, Rect2((w - sz.x) / 2.0, (h - sz.y) / 2.0 - 10.0, sz.x, sz.y), false)
+		_cv.draw_texture_rect(viewer_tex, Rect2((w - sz.x) / 2.0, (h - sz.y) / 2.0 - 10.0, sz.x, sz.y), false)
 	var name := str(shots[viewer_idx]).get_file().get_basename() if viewer_idx < shots.size() else ""
 	var parts := name.split("_")
 	var info := "%s  ·  %s   (%d de %d)" % [_shot_title("_".join(parts.slice(0, maxi(1, parts.size() - 1)))),
@@ -4730,7 +4905,7 @@ func _draw_slider(w: float, h: float) -> void:
 func _draw_dim(w: float, h: float) -> void:
 	# descanso de tela: escurece, mostra só a hora; aperte qualquer botão para voltar
 	var e := dim_t
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.78 * e))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.78 * e))
 	var dt := Time.get_datetime_dict_from_system()
 	var clock := "%02d:%02d" % [dt["hour"], dt["minute"]]
 	var drift := Vector2(sin(t * 0.05) * 60.0, cos(t * 0.037) * 30.0)   # anda devagar (protege a tela)
@@ -4746,11 +4921,11 @@ func _draw_dim(w: float, h: float) -> void:
 func _battery(p: Vector2, cap: int, charging: bool, a: float) -> void:
 	var col := Color(WHITE, 0.9 * a)
 	_rrect(Rect2(p, Vector2(26, 13)), Color(0, 0, 0, 0), 3, col, 2)
-	draw_rect(Rect2(p + Vector2(26, 4), Vector2(3, 5)), col)
+	_cv.draw_rect(Rect2(p + Vector2(26, 4), Vector2(3, 5)), col)
 	var fill := Color(Color("ffaa5a"), a) if cap <= 15 and not charging else Color(accent, a)
-	draw_rect(Rect2(p + Vector2(3, 3), Vector2(20.0 * clampi(cap, 0, 100) / 100.0, 7)), fill)
+	_cv.draw_rect(Rect2(p + Vector2(3, 3), Vector2(20.0 * clampi(cap, 0, 100) / 100.0, 7)), fill)
 	if charging:  # raio
-		draw_colored_polygon(PackedVector2Array([p + Vector2(14, -2), p + Vector2(8, 7), p + Vector2(13, 7),
+		_cv.draw_colored_polygon(PackedVector2Array([p + Vector2(14, -2), p + Vector2(8, 7), p + Vector2(13, 7),
 			p + Vector2(11, 15), p + Vector2(18, 5), p + Vector2(13, 5)]), Color(WHITE, a))
 
 
@@ -4765,7 +4940,7 @@ func _draw_cover(tex: Texture2D, r: Rect2, a: float) -> void:
 	else:
 		var nh := ts.x / target
 		src = Rect2(0, (ts.y - nh) / 2.0, ts.x, nh)
-	draw_texture_rect_region(tex, r.grow(-1), src, Color(1, 1, 1, a))
+	_cv.draw_texture_rect_region(tex, r.grow(-1), src, Color(1, 1, 1, a))
 
 
 func _draw_footer(w: float, h: float, a: float) -> void:
@@ -4777,7 +4952,7 @@ func _draw_footer(w: float, h: float, a: float) -> void:
 		x -= lw
 		_text(label, Vector2(x, h - 40), 15, Color(MUTED, a))
 		x -= 30.0
-		draw_circle(Vector2(x + 11, h - 45), 11.0, Color(WHITE, 0.16 * a))
+		_cv.draw_circle(Vector2(x + 11, h - 45), 11.0, Color(WHITE, 0.16 * a))
 		_text(str(hints[i][0]), Vector2(x, h - 40), 13, Color(WHITE, 0.9 * a), true, 22, HORIZONTAL_ALIGNMENT_CENTER)
 		x -= 26.0
 	if skyroms_present:
@@ -4792,9 +4967,9 @@ func _draw_panel(w: float, h: float) -> void:
 	var e := panel_t * panel_t * (3.0 - 2.0 * panel_t)
 	var pw := 380.0
 	var x := w - pw * e
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35 * e))
-	draw_texture_rect(side_tex, Rect2(x, 0, pw, h), false, Color(palette[1].darkened(0.35), e))
-	draw_line(Vector2(x, 0), Vector2(x, h), Color(accent, 0.35 * e), 1.0)
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35 * e))
+	_cv.draw_texture_rect(side_tex, Rect2(x, 0, pw, h), false, Color(palette[1].darkened(0.35), e))
+	_cv.draw_line(Vector2(x, 0), Vector2(x, h), Color(accent, 0.35 * e), 1.0)
 	# Muitas opções (disco, PS2) ou interface maior na TV: aperta o espaçamento para caber tudo.
 	var step := clampf((h * 0.88 - 60.0) / maxf(1.0, panel_items.size()), 40.0, 54.0)
 	var y0 := clampf(h * 0.30, 60.0, h - step * panel_items.size() + 10.0)
@@ -4938,7 +5113,7 @@ func _ago(epoch: float) -> String:
 
 func _draw_notifs(w: float, h: float) -> void:
 	var e := notif_t * notif_t * (3.0 - 2.0 * notif_t)
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.45 * e))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.45 * e))
 	var pw := minf(860.0, w - 120.0)
 	var ph := minf(h * 0.78, 120.0 + 74.0 * maxf(2.0, float(_notif_rows())))
 	var x := (w - pw) / 2.0
@@ -4980,7 +5155,7 @@ func _draw_notifs(w: float, h: float) -> void:
 				continue
 			var n: Dictionary = notif_list[i - 1]
 			var ic := str(NOTIF_ICONS.get(str(n.get("kind", "")), "info"))
-			draw_circle(Vector2(rr.position.x + 34, rr.position.y + rr.size.y / 2), 22.0, Color(accent, (0.22 if on else 0.1) * e))
+			_cv.draw_circle(Vector2(rr.position.x + 34, rr.position.y + rr.size.y / 2), 22.0, Color(accent, (0.22 if on else 0.1) * e))
 			_icon(ic, Vector2(rr.position.x + 34, rr.position.y + rr.size.y / 2), 24.0, Color(WHITE if on else MUTED, e))
 			var when := _ago(float(n.get("t", 0)))
 			var ww := font.get_string_size(when, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
@@ -4997,17 +5172,17 @@ func _draw_notifs(w: float, h: float) -> void:
 		hx -= lw
 		_text(label, Vector2(hx, hy), 14, Color(MUTED, e))
 		hx -= 28.0
-		draw_circle(Vector2(hx + 10, hy - 5), 10.0, Color(WHITE, 0.16 * e))
+		_cv.draw_circle(Vector2(hx + 10, hy - 5), 10.0, Color(WHITE, 0.16 * e))
 		_text(str(hints[i][0]), Vector2(hx, hy), 12, Color(WHITE, 0.9 * e), true, 20, HORIZONTAL_ALIGNMENT_CENTER)
 		hx -= 24.0
 
 
 func _draw_busy(w: float, h: float) -> void:
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
 	var c := Vector2(w / 2.0, h / 2.0 - 30)
 	for i in 10:
 		var ang := t * 4.0 + i * TAU / 10.0
-		draw_circle(c + Vector2(cos(ang), sin(ang)) * 26.0, 4.0, Color(accent, float(i + 1) / 10.0))
+		_cv.draw_circle(c + Vector2(cos(ang), sin(ang)) * 26.0, 4.0, Color(accent, float(i + 1) / 10.0))
 	_text(busy_msg, Vector2(0, c.y + 72), 22, WHITE, false, w, HORIZONTAL_ALIGNMENT_CENTER)
 	if busy_thread != null and upd_pct >= 0.0:   # 13.56: barra da atualização do SkyStation
 		var bw := minf(520.0, w * 0.6)
@@ -5479,12 +5654,12 @@ func _capa_gerada(r: Rect2, titulo: String, rotulo: String, col: Color, a: float
 	var meio := r.position.y + fh + (r.size.y - fh) * 0.36
 	var lado := minf(r.size.x * 0.5, (r.size.y - fh) * 0.4)
 	if icone != null:
-		draw_texture_rect(icone, Rect2(r.get_center().x - lado / 2.0, meio - lado / 2.0, lado, lado), false, Color(1, 1, 1, a))
+		_cv.draw_texture_rect(icone, Rect2(r.get_center().x - lado / 2.0, meio - lado / 2.0, lado, lado), false, Color(1, 1, 1, a))
 	elif glyph != "":
 		_icon(glyph, Vector2(r.get_center().x, meio), lado * 0.9, Color(WHITE, 0.85 * a))
 	var fs := int(clampf(r.size.x * 0.13 * (0.72 if titulo.length() > 28 else (0.85 if titulo.length() > 16 else 1.0)), 8.0, 26.0))
 	var ty := r.position.y + fh + (r.size.y - fh) * 0.68 if (icone != null or glyph != "") else r.get_center().y - fs * 0.4
-	draw_multiline_string(font_bold, Vector2(r.position.x + 6.0, ty), titulo, HORIZONTAL_ALIGNMENT_CENTER,
+	_cv.draw_multiline_string(font_bold, Vector2(r.position.x + 6.0, ty), titulo, HORIZONTAL_ALIGNMENT_CENTER,
 		r.size.x - 12.0, fs, 3, Color(WHITE, 0.95 * a))
 
 
@@ -5504,7 +5679,7 @@ func _rotulo_jogo(g: Dictionary) -> String:
 func _grad(r: Rect2, c1: Color, c2: Color, horizontal: bool = true) -> void:
 	var pts := PackedVector2Array([r.position, r.position + Vector2(r.size.x, 0), r.end, r.position + Vector2(0, r.size.y)])
 	var cs := PackedColorArray([c1, c2, c2, c1]) if horizontal else PackedColorArray([c1, c1, c2, c2])
-	draw_polygon(pts, cs)
+	_cv.draw_polygon(pts, cs)
 
 
 func _fit(s: String, fsize: int, width: float, bold: bool = false) -> String:
@@ -5570,7 +5745,7 @@ func _draw_store(w: float, h: float, ua: float) -> void:
 	var e := store_t * store_t * (3.0 - 2.0 * store_t)
 	var a := e * ua
 	var oy := (1.0 - e) * 36.0   # a loja "sobe" ao abrir
-	draw_rect(Rect2(0, 0, w, h), Color(Color("060a14"), e))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(Color("060a14"), e))
 	var foco := _store_foco()
 	var tex := _store_capa(foco)
 	if tex != null:   # a arte do item em foco tinge o fundo inteiro, bem apagada
@@ -5599,13 +5774,13 @@ func _draw_store(w: float, h: float, ua: float) -> void:
 		if on:
 			_rrect(Rect2(x + 22, 66 + oy, tw, 3), Color(accent, a), 2)
 		if k == 3 and tem_atualizacao:
-			draw_circle(Vector2(x + 22 + tw + 7, 42 + oy), 4.0, Color(accent, a))
+			_cv.draw_circle(Vector2(x + 22 + tw + 7, 42 + oy), 4.0, Color(accent, a))
 		x += tw + 44.0
 	_store_dicas([["R1", ""]], x + 34, 55 + oy, a * (0.0 if store_det != "" else 1.0))
 	var online := bool(loja.get("ok", false))
 	var st := "SkyNetwork" if online else ("conectando…" if loja.is_empty() else "sem conexão")
 	var sw := font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
-	draw_circle(Vector2(w - 70 - sw, 50 + oy), 4.0, Color(Color("48d597") if online else DIM, a))
+	_cv.draw_circle(Vector2(w - 70 - sw, 50 + oy), 4.0, Color(Color("48d597") if online else DIM, a))
 	_text(st, Vector2(w - 60 - sw, 55 + oy), 14, Color(MUTED, a))
 	# conteúdo: vitrine e página do item se cruzam
 	var dt := store_det_t * store_det_t * (3.0 - 2.0 * store_det_t)
@@ -5674,10 +5849,10 @@ func _draw_store_destaques(w: float, h: float, a: float, oy: float) -> void:
 		if bool(it.get("atualizar", false)):
 			_store_chip("ATUALIZAÇÃO", Vector2(cx, hero.position.y + 36), Color("b7791f"), a)
 		var fs := 46 if hero.size.y > 280 else 36
-		draw_multiline_string(font_bold, Vector2(tx, hero.position.y + 76 + fs), str(it.get("nome", "")),
+		_cv.draw_multiline_string(font_bold, Vector2(tx, hero.position.y + 76 + fs), str(it.get("nome", "")),
 			HORIZONTAL_ALIGNMENT_LEFT, tw, fs, 2, Color(WHITE, a))
 		var ty := hero.position.y + 108 + fs * (2.2 if font_bold.get_string_size(str(it.get("nome", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > tw else 1.15)
-		draw_multiline_string(font, Vector2(tx, ty), str(it.get("resumo", "")), HORIZONTAL_ALIGNMENT_LEFT, tw, 18, 2,
+		_cv.draw_multiline_string(font, Vector2(tx, ty), str(it.get("resumo", "")), HORIZONTAL_ALIGNMENT_LEFT, tw, 18, 2,
 			Color(WHITE, 0.82 * a))
 		# botão principal
 		var bts := _store_botoes(it)
@@ -5763,7 +5938,7 @@ func _draw_store_item(w: float, h: float, a: float, oy: float) -> void:
 	if selo[0] == "Instalado" or bool(selo[1]):
 		_store_chip(str(selo[0]).to_upper(), Vector2(cx, y), Color("48d597") if selo[0] == "Instalado" else Color("b7791f"), a, false)
 	y += 26.0 + 50.0
-	draw_multiline_string(font_bold, Vector2(x, y), str(i.get("nome", "")), HORIZONTAL_ALIGNMENT_LEFT, tw, 44, 2, Color(WHITE, a))
+	_cv.draw_multiline_string(font_bold, Vector2(x, y), str(i.get("nome", "")), HORIZONTAL_ALIGNMENT_LEFT, tw, 44, 2, Color(WHITE, a))
 	y += 34.0
 	var info := ["por " + str(i.get("autor", "SkyStation"))]
 	var v := _loja_versao(i)
@@ -5809,12 +5984,12 @@ func _draw_store_item(w: float, h: float, a: float, oy: float) -> void:
 	if typeof(i.get("versao")) == TYPE_DICTIONARY:
 		notas = str(i["versao"].get("notas", "")).strip_edges()
 	var linhas := maxi(2, int((limite - (90.0 if notas != "" else 0.0)) / 25.0))
-	draw_multiline_string(font, Vector2(x, y), desc, HORIZONTAL_ALIGNMENT_LEFT, tw, 17, linhas, Color(WHITE, 0.85 * a))
+	_cv.draw_multiline_string(font, Vector2(x, y), desc, HORIZONTAL_ALIGNMENT_LEFT, tw, 17, linhas, Color(WHITE, 0.85 * a))
 	if notas != "":
 		var ny := y + minf(linhas, ceilf(font.get_multiline_string_size(desc, HORIZONTAL_ALIGNMENT_LEFT, tw, 17).y / 24.0)) * 24.0 + 30.0
 		if ny < h - 120:
 			_text("Novidades da versão " + v, Vector2(x, ny), 16, Color(accent, a), true)
-			draw_multiline_string(font, Vector2(x, ny + 26), notas, HORIZONTAL_ALIGNMENT_LEFT, tw, 15,
+			_cv.draw_multiline_string(font, Vector2(x, ny + 26), notas, HORIZONTAL_ALIGNMENT_LEFT, tw, 15,
 				maxi(1, int((h - 100 - ny) / 22.0)), Color(MUTED, a))
 
 
@@ -5850,10 +6025,10 @@ func _draw_transicao(w: float, h: float) -> void:
 func _draw_splash(w: float, h: float, fundo_a: float, capa_a: float, r: Rect2 = Rect2()) -> void:
 	var g := tr_g
 	var escuro := Color("05070c")
-	draw_rect(Rect2(0, 0, w, h), Color(escuro, fundo_a))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(escuro, fundo_a))
 	if tr_art != null and fundo_a > 0.01:
 		_draw_cover(tr_art, Rect2(0, 0, w, h), 0.35 * fundo_a)
-		draw_texture_rect(shade_v, Rect2(0, 0, w, h), false, Color(1, 1, 1, fundo_a))
+		_cv.draw_texture_rect(shade_v, Rect2(0, 0, w, h), false, Color(1, 1, 1, fundo_a))
 	if g.is_empty():
 		return
 	if not r.has_area():
@@ -5886,7 +6061,7 @@ func _draw_splash(w: float, h: float, fundo_a: float, capa_a: float, r: Rect2 = 
 		var c := Vector2(w / 2.0, base_y + 46.0)
 		for i in 12:
 			var ang := t * 5.0 + i * TAU / 12.0
-			draw_circle(c + Vector2(cos(ang), sin(ang)) * 13.0, 2.4, Color(WHITE, na * float(i + 1) / 12.0))
+			_cv.draw_circle(c + Vector2(cos(ang), sin(ang)) * 13.0, 2.4, Color(WHITE, na * float(i + 1) / 12.0))
 		if not abrindo.is_empty():
 			_draw_abrindo(w, base_y + 86.0, na)
 
@@ -5989,7 +6164,7 @@ func _inst_info() -> Array:
 
 func _draw_install(w: float, h: float) -> void:
 	# Tela cheia, como a instalação do PlayStation: fundo escurecido, nome do jogo, barra fina no centro.
-	draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.78))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.78))
 	var info := _inst_info()
 	var c := Vector2(w / 2.0, h / 2.0)
 	var bw := w * 0.46
@@ -6005,7 +6180,7 @@ func _draw_install(w: float, h: float) -> void:
 	var fill := clampf(inst_shown, 0.0, 1.0)
 	if fill > 0.002:
 		_rrect(Rect2(x0, by, bw * fill, 8), accent, 4)
-		draw_circle(Vector2(x0 + bw * fill, by + 4), 9.0 + sin(t * 5.0) * 1.5, Color(accent, 0.25))
+		_cv.draw_circle(Vector2(x0 + bw * fill, by + 4), 9.0 + sin(t * 5.0) * 1.5, Color(accent, 0.25))
 	elif str(info[2]) == "Preparando":
 		var px := x0 + fposmod(t * 0.35, 1.0) * (bw - 80.0)   # ainda medindo o compactado: brilho que corre
 		_rrect(Rect2(px, by, 80, 8), Color(accent, 0.6), 4)
@@ -6073,15 +6248,21 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 			_cv.draw_circle(c, s * 0.34, col, true, -1.0, true)
 			_cv.draw_circle(c, s * 0.15, Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK, true, -1.0, true)
 		"pad":
-			var body := Rect2(c.x - s * 0.46, c.y - s * 0.22, s * 0.92, s * 0.44)
-			_rrect(body, col, int(s * 0.2))
-			_cv.draw_circle(c + Vector2(-s * 0.30, s * 0.16), s * 0.17, col, true, -1.0, true)
-			_cv.draw_circle(c + Vector2(s * 0.30, s * 0.16), s * 0.17, col, true, -1.0, true)
-			var hole := Color(palette[1], 1.0) if not palette.is_empty() else Color.BLACK
-			_cv.draw_rect(Rect2(c.x - s * 0.33, c.y - s * 0.03, s * 0.16, s * 0.05), hole)
-			_cv.draw_rect(Rect2(c.x - s * 0.275, c.y - s * 0.085, s * 0.05, s * 0.16), hole)
-			for o in [Vector2(0.25, -0.05), Vector2(0.33, 0.02), Vector2(0.17, 0.02), Vector2(0.25, 0.09)]:
-				_cv.draw_circle(c + o * s, s * 0.035, hole, true, -1.0, true)
+			# 11/dez: só contorno + botões na cor do ícone (antes os "furos" eram pintados com a cor do fundo
+			# e apareciam como bolinhas quando o ícone ficava transparente)
+			var corpo := Geometry2D.merge_polygons(_poli_rrect(Rect2(c.x - s * 0.44, c.y - s * 0.24, s * 0.88, s * 0.32), s * 0.14),
+				_poli_circ(c + Vector2(-s * 0.28, s * 0.10), s * 0.17, 20))
+			corpo = Geometry2D.merge_polygons(corpo[0], _poli_circ(c + Vector2(s * 0.28, s * 0.10), s * 0.17, 20))
+			var borda: PackedVector2Array = corpo[0]
+			borda.append(borda[0])
+			_cv.draw_polyline(borda, col, lw, true)
+			var dx := c + Vector2(-s * 0.24, -s * 0.07)
+			_cv.draw_rect(Rect2(dx.x - s * 0.09, dx.y - s * 0.028, s * 0.18, s * 0.056), col)
+			_cv.draw_rect(Rect2(dx.x - s * 0.028, dx.y - s * 0.09, s * 0.056, s * 0.062), col)
+			_cv.draw_rect(Rect2(dx.x - s * 0.028, dx.y + s * 0.028, s * 0.056, s * 0.062), col)
+			var bx := c + Vector2(s * 0.24, -s * 0.07)
+			for o in [Vector2(0, -0.075), Vector2(0.075, 0), Vector2(-0.075, 0), Vector2(0, 0.075)]:
+				_cv.draw_circle(bx + o * s, s * 0.036, col, true, -1.0, true)
 		"disc", "disc1", "disc2", "disc3", "discP", "discG", "discW", "discX", "disc4", "discU", "discXB", "discD", "discS":
 			_cv.draw_arc(c, s * 0.42, 0, TAU, 64, col, lw, true)
 			_cv.draw_arc(c, s * 0.30, -0.6, 0.9, 24, Color(col, col.a * 0.45), lw * 0.6, true)
@@ -6143,11 +6324,18 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 			_cv.draw_circle(c + Vector2(s * 0.26, 0), s * 0.05, col, true, -1.0, true)
 			_cv.draw_line(c + Vector2(-s * 0.28, 0), c + Vector2(s * 0.06, 0), col, lw, true)
 		"palette":
-			_cv.draw_arc(c, s * 0.40, 0, TAU, 48, col, lw, true)
-			var cols := [Color("ff7ad0"), Color("54f0b8"), Color("5fdcff"), Color("ff9a52")]
-			for i in 4:
-				var ang := -PI * 0.75 + i * PI * 0.42
-				_cv.draw_circle(c + Vector2(cos(ang), sin(ang)) * s * 0.22, s * 0.08, Color(cols[i], col.a), true, -1.0, true)
+			# 11/dez: paleta de pintor em contorno (com o furo do polegar) e três tintas na cor do ícone
+			var pal := _poli_circ(c + Vector2(0, s * 0.02), s * 0.40, 40)
+			for k in pal.size():   # achata um pouco: fica oval
+				pal[k] = c + (pal[k] - c) * Vector2(1.0, 0.86)
+			var corte := Geometry2D.clip_polygons(pal, _poli_circ(c + Vector2(s * 0.30, s * 0.22), s * 0.15, 20))
+			if not corte.is_empty():
+				pal = corte[0]
+			pal.append(pal[0])
+			_cv.draw_polyline(pal, col, lw, true)
+			_cv.draw_arc(c + Vector2(s * 0.09, s * 0.17), s * 0.075, 0, TAU, 20, col, lw * 0.8, true)
+			for o in [Vector2(-0.20, -0.06), Vector2(-0.04, -0.20), Vector2(0.16, -0.14)]:
+				_cv.draw_circle(c + o * s, s * 0.065, col, true, -1.0, true)
 		"note":
 			_cv.draw_circle(c + Vector2(-s * 0.14, s * 0.22), s * 0.12, col, true, -1.0, true)
 			_cv.draw_line(c + Vector2(-s * 0.03, s * 0.22), c + Vector2(-s * 0.03, -s * 0.34), col, lw, true)
@@ -6299,6 +6487,24 @@ func _icon(kind: String, c: Vector2, s: float, col: Color) -> void:
 			_cv.draw_circle(c, s * 0.3, col, false, lw, true)
 
 
+func _poli_circ(c: Vector2, r: float, n: int = 24) -> PackedVector2Array:
+	var p := PackedVector2Array()
+	for k in n:
+		p.append(c + Vector2(cos(TAU * k / n), sin(TAU * k / n)) * r)
+	return p
+
+
+func _poli_rrect(r: Rect2, raio: float) -> PackedVector2Array:
+	var p := PackedVector2Array()
+	var cs := [Vector2(r.end.x - raio, r.position.y + raio), Vector2(r.end.x - raio, r.end.y - raio),
+		Vector2(r.position.x + raio, r.end.y - raio), Vector2(r.position.x + raio, r.position.y + raio)]
+	for q in 4:
+		for k in 7:
+			var ang := -PI / 2.0 + q * PI / 2.0 + k * (PI / 2.0) / 6.0
+			p.append(cs[q] + Vector2(cos(ang), sin(ang)) * raio)
+	return p
+
+
 ## 11/dez: outra tela (as janelas de settings.gd) desenha os mesmos ícones do menu no próprio _draw dela
 func icone_em(alvo: CanvasItem, kind: String, c: Vector2, s: float, col: Color) -> void:
 	_cv = alvo
@@ -6319,6 +6525,51 @@ func _estrela(c: Vector2, r: float, col: Color) -> void:
 const SELOS := {"ps1": ["PS", "1"], "ps2": ["PS", "2"], "ps3": ["PS", "3"], "psp": ["", "PSP"], "vita": ["PS", "VITA"]}
 
 
+# 11/dez: logo de arquivo. Se existir logos/<sistema>.png (ex.: ps1.png), ele é usado inteiro; se existir só
+# logos/playstation.png, vira logo + número na frente ("1", "2", "3"). Procura em ~/.config/skystation/logos/
+# e na pasta logos/ do launcher. Logo branco/cinza é pintado na cor do ícone; logo colorido fica com as cores dele.
+const LOGO_SISTEMAS := ["ps1", "ps2", "ps3", "vita"]
+const LOGO_NUMERO := {"ps1": "1", "ps2": "2", "ps3": "3", "vita": "VITA"}
+var logo_cache: Dictionary = {}   # nome -> [textura, colorido] (ou [] se não há arquivo)
+
+
+func _logo_arq(nome: String) -> Array:
+	if logo_cache.has(nome):
+		return logo_cache[nome]
+	var out: Array = []
+	for d in [conf_dir + "/logos/", ProjectSettings.globalize_path("res://logos/")]:
+		var path: String = d + nome + ".png"
+		if not FileAccess.file_exists(path):
+			continue
+		var img := Image.load_from_file(path)
+		if img == null or img.is_empty():
+			continue
+		var colorido := false
+		for k in 64:   # olha uma grade de pixels: tem cor de verdade?
+			var px := img.get_pixel(int((k % 8 + 0.5) * img.get_width() / 8.0), int((k / 8 + 0.5) * img.get_height() / 8.0))
+			if px.a > 0.5 and px.s > 0.25:
+				colorido = true
+				break
+		img.generate_mipmaps()
+		out = [ImageTexture.create_from_image(img), colorido]
+		break
+	logo_cache[nome] = out
+	return out
+
+
+func _selo_logo(kind: String) -> Array:
+	# [textura, colorido, número a desenhar depois ("" se o arquivo já é o logo inteiro)]
+	if not LOGO_SISTEMAS.has(kind):
+		return []
+	var l := _logo_arq(kind)
+	if not l.is_empty():
+		return [l[0], l[1], ""]
+	l = _logo_arq("playstation")
+	if not l.is_empty():
+		return [l[0], l[1], str(LOGO_NUMERO[kind])]
+	return []
+
+
 func _selo_medidas(kind: String, s: float) -> Array:
 	# [largura, altura, tamanho do "PS", tamanho da geração, largura do texto]
 	var par: Array = SELOS.get(kind, ["PS", "?"])
@@ -6333,10 +6584,30 @@ func _selo_medidas(kind: String, s: float) -> Array:
 
 
 func _selo_largura(kind: String, s: float) -> float:
+	var lg := _selo_logo(kind)
+	if not lg.is_empty():
+		var tex: Texture2D = lg[0]
+		var hh := s * 0.62
+		var lw := hh * tex.get_width() / maxf(1.0, tex.get_height())
+		if str(lg[2]) != "":
+			lw += s * 0.06 + font_bold.get_string_size(str(lg[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(maxf(9.0, s * 0.46))).x
+		return lw
 	return float(_selo_medidas(kind, s)[0])
 
 
 func _selo(kind: String, c: Vector2, s: float, col: Color) -> void:
+	var lg := _selo_logo(kind)
+	if not lg.is_empty():
+		var tex: Texture2D = lg[0]
+		var lh := s * 0.62
+		var lw := lh * tex.get_width() / maxf(1.0, tex.get_height())
+		var x0 := c.x - _selo_largura(kind, s) / 2.0
+		var mod := Color(1, 1, 1, col.a) if bool(lg[1]) else col
+		_cv.draw_texture_rect(tex, Rect2(x0, c.y - lh / 2.0, lw, lh), false, mod)
+		if str(lg[2]) != "":
+			var fs := int(maxf(9.0, s * 0.46))
+			_text(str(lg[2]), Vector2(x0 + lw + s * 0.06, c.y + fs * 0.36), fs, col, true)
+		return
 	var md := _selo_medidas(kind, s)
 	var ww: float = md[0]
 	var hh: float = md[1]
@@ -6358,6 +6629,33 @@ func _selo(kind: String, c: Vector2, s: float, col: Color) -> void:
 	_text(str(par[0]), Vector2(x, base), int(md[2]), Color(col, col.a * 0.75))
 	x += font.get_string_size(str(par[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(md[2])).x + (s * 0.03 if str(par[0]) != "" else 0.0)
 	_text(str(par[1]), Vector2(x, base), int(md[3]), col, true)
+
+
+# 11/dez: selo dos jogos originais SkyStation (DeadZone, SkyDodge, SkySnake): uma etiqueta chanfrada no canto
+# de cima da capa, na cor de destaque, com "SKY" e uma estrela. Em capa pequena fica só o canto dobrado.
+func _selo_original(r: Rect2, a: float) -> void:
+	var lado := minf(r.size.x, r.size.y)
+	var cor := Color(accent, 0.95 * a)
+	if lado < 70.0:
+		var k := lado * 0.34
+		_cv.draw_colored_polygon(PackedVector2Array([r.position, r.position + Vector2(k, 0), r.position + Vector2(0, k)]), cor)
+		_estrela(r.position + Vector2(k * 0.3, k * 0.3), k * 0.2, Color(1, 1, 1, a))
+		return
+	var fs := int(clampf(lado * 0.085, 9.0, 18.0))
+	var hh := fs * 1.9
+	var txt := "SKY" if lado < 150.0 else "SKYSTATION"
+	var ww := font_bold.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + hh * 1.25
+	var x0 := r.position.x
+	var y0 := r.position.y + hh * 0.45
+	var ch := hh * 0.5   # o chanfro na ponta direita
+	var pts := PackedVector2Array([Vector2(x0, y0), Vector2(x0 + ww, y0), Vector2(x0 + ww - ch, y0 + hh), Vector2(x0, y0 + hh)])
+	_cv.draw_colored_polygon(PackedVector2Array([pts[0] + Vector2(0, 3), pts[1] + Vector2(0, 3), pts[2] + Vector2(0, 3), pts[3] + Vector2(0, 3)]),
+		Color(0, 0, 0, 0.35 * a))
+	_cv.draw_colored_polygon(pts, cor)
+	_cv.draw_line(Vector2(x0, y0 + 1), Vector2(x0 + ww - 1, y0 + 1), Color(1, 1, 1, 0.35 * a), 1.0)
+	var ink := Color(0.04, 0.05, 0.1, a) if accent.get_luminance() > 0.55 else Color(1, 1, 1, a)
+	_estrela(Vector2(x0 + hh * 0.45, y0 + hh * 0.5), hh * 0.3, ink)
+	_text(txt, Vector2(x0 + hh * 0.8, y0 + hh * 0.5 + fs * 0.36), fs, ink, true)
 
 
 # ---------------------------------------------------------------- 13.21: Quem vai jogar?
@@ -6511,37 +6809,37 @@ func _quem_input(_delta: float) -> void:
 
 func _draw_quem(w: float, h: float) -> void:
 	var e := quem_t * quem_t * (3.0 - 2.0 * quem_t)
-	draw_rect(Rect2(0, 0, w, h), Color(0.02, 0.03, 0.08, 0.86 * e))
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0.02, 0.03, 0.08, (0.86 if low_gfx else 0.35) * e))
 	var titulo := "Quem está usando este controle?" if quem_passo == 1 else "Quem está usando o controle 2?"
 	var sub := "Jogador 1" if quem_passo == 1 else "Jogador 2  ·  em dupla, os troféus contam para os dois"
-	_text(titulo, Vector2(0, h * 0.26), 44, Color(WHITE, e), true, w, HORIZONTAL_ALIGNMENT_CENTER)
-	_text(sub, Vector2(0, h * 0.26 + 40), 19, Color(MUTED, e), false, w, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(titulo, Vector2(0, h * 0.32), 30, Color(WHITE, e), true, w, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(sub, Vector2(0, h * 0.32 + 30), 15, Color(MUTED, e), false, w, HORIZONTAL_ALIGNMENT_CENTER)
 	var n := quem_opcoes.size()
 	if n == 0:
 		return
-	var cw := 200.0
-	var gap := 34.0
+	var cw := 124.0
+	var gap := 24.0
 	var total := n * cw + (n - 1) * gap
 	var x0 := (w - total) / 2.0
 	if total > w - 120.0:   # muitos: rola para manter o escolhido na tela
 		x0 = clampf(w / 2.0 - quem_sel * (cw + gap) - cw / 2.0, w - 60.0 - total, 60.0)
-	var y := h * 0.40
+	var y := h * 0.32 + 64.0
 	for k in n:
 		var o: Dictionary = quem_opcoes[k]
 		var on := k == quem_sel
 		var x := x0 + k * (cw + gap)
 		var cor := Color.from_string(str(o.get("cor", "#4fd1ff")), accent)
-		var esc := 1.08 if on else 1.0
+		var esc := 1.06 if on else 1.0
 		var r := Rect2(x + cw / 2.0 - cw * esc / 2.0, y - (esc - 1.0) * cw / 2.0, cw * esc, cw * esc)
 		if on:
 			_glow(r.get_center(), cw * 0.9, Color(cor, 0.35 * e))
-		_rrect(r, Color(cor, (0.95 if on else 0.55) * e), 28, Color(WHITE, (0.9 if on else 0.0) * e), 3 if on else 0)
+		_rrect(r, Color(cor, (0.95 if on else 0.55) * e), 18, Color(WHITE, (0.9 if on else 0.0) * e), 2 if on else 0)
 		var tex: Texture2D = _avatar_tex(str(o.get("avatar", ""))) if str(o.get("avatar", "")) != "" else null
 		if tex != null:   # ícone do usuário (os mesmos da SkyNetwork), como a foto de perfil do PS4
-			draw_texture_rect(tex, r.grow(-6), false, Color(1, 1, 1, e))
-			_text(str(o.get("nome", "")), Vector2(x - 20, y + cw * 1.08 + 36), 21, Color(WHITE if on else MUTED, e), on,
+			_cv.draw_texture_rect(tex, r.grow(-4), false, Color(1, 1, 1, e))
+			_text(str(o.get("nome", "")), Vector2(x - 20, y + cw * 1.06 + 26), 16, Color(WHITE if on else MUTED, e), on,
 				cw + 40, HORIZONTAL_ALIGNMENT_CENTER)
-			_text(str(o.get("sub", "")), Vector2(x - 30, y + cw * 1.08 + 62), 14, Color(MUTED, (1.0 if on else 0.6) * e), false,
+			_text(str(o.get("sub", "")), Vector2(x - 30, y + cw * 1.06 + 46), 12, Color(MUTED, (1.0 if on else 0.6) * e), false,
 				cw + 60, HORIZONTAL_ALIGNMENT_CENTER)
 			continue
 		var letra := str(o.get("nome", "?")).substr(0, 1).to_upper()
@@ -6552,11 +6850,11 @@ func _draw_quem(w: float, h: float) -> void:
 				letra = "1"
 			"conta":
 				letra = "@"
-		_text(letra, Vector2(r.position.x, r.get_center().y + 30), 84, Color(WHITE, e), true, r.size.x,
+		_text(letra, Vector2(r.position.x, r.get_center().y + 19), 52, Color(WHITE, e), true, r.size.x,
 			HORIZONTAL_ALIGNMENT_CENTER)
-		_text(str(o.get("nome", "")), Vector2(x - 20, y + cw * 1.08 + 36), 21, Color(WHITE if on else MUTED, e), on,
+		_text(str(o.get("nome", "")), Vector2(x - 20, y + cw * 1.06 + 26), 16, Color(WHITE if on else MUTED, e), on,
 			cw + 40, HORIZONTAL_ALIGNMENT_CENTER)
-		_text(str(o.get("sub", "")), Vector2(x - 30, y + cw * 1.08 + 62), 14, Color(MUTED, (1.0 if on else 0.6) * e), false,
+		_text(str(o.get("sub", "")), Vector2(x - 30, y + cw * 1.06 + 46), 12, Color(MUTED, (1.0 if on else 0.6) * e), false,
 			cw + 60, HORIZONTAL_ALIGNMENT_CENTER)
 	var dica := "Ⓐ Escolher    Ⓑ " + ("Sem usuário neste controle" if quem_passo == 2 else "Continuar com " + profile_name)
-	_text(dica, Vector2(0, h - 70), 17, Color(MUTED, e), false, w, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(dica, Vector2(0, y + cw * 1.06 + 92), 14, Color(MUTED, e), false, w, HORIZONTAL_ALIGNMENT_CENTER)
