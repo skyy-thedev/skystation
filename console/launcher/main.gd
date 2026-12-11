@@ -1067,17 +1067,22 @@ func _tick_art(delta: float) -> void:
 		gid = str(it["game"]["id"])
 	elif not it.is_empty() and str(it.get("previa", "")) != "" and not panel_open:
 		gid = "previa:" + str(it["previa"])   # 11/dez: prévia do estilo na aba Temas
+	elif not it.is_empty() and str(it.get("kind", "")) == "shot" and not panel_open and not viewer_open:
+		gid = "shot:" + str(it.get("path", ""))   # 11/dez: a captura em foco vira o fundo/destaque (slide)
 	if gid != hover_id:
 		hover_id = gid
 		hover_t = 0.0
 	else:
 		hover_t += delta
-	var want: bool = gid != "" and (hover_t >= ARTE_ESPERA or gid.begins_with("previa:"))
+	var rapida := gid.begins_with("previa:") or gid.begins_with("shot:")
+	var want: bool = gid != "" and (hover_t >= (0.15 if rapida else ARTE_ESPERA))
 	if want and art_for != gid:
-		var f := {} if gid.begins_with("previa:") else _ficha(it["game"])
+		var f := {} if rapida else _ficha(it["game"])
 		var tex: Texture2D = null
 		if gid.begins_with("previa:"):
 			tex = _load_art(str(it["previa"]), 1280)
+		elif gid.begins_with("shot:"):
+			tex = _load_art(str(it.get("path", "")), 1280)
 		elif f.has("arte") and f["arte"] != null:
 			var pc := str(it["game"].get("type", "")) == "windows"
 			tex = _load_art(fichas_dir + str(f["arte"]), 1920 if pc else 960)

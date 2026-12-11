@@ -724,7 +724,10 @@ func _mosaico(w: float, h: float, a: float) -> void:
 	var cor := _cor_item(it) if not it.is_empty() else acc
 	m._grad(hero, Color(cor.darkened(0.2), a), Color(cor.darkened(0.8), a), true)
 	_arte(hero, a)
-	m._grad(Rect2(hero.position, Vector2(hero.size.x * 0.75, hero.size.y)), Color(bg, a), Color(bg, 0.0), true)
+	if str(it.get("kind", "")) == "shot":   # captura: a foto inteira à vista, só uma sombra embaixo do texto
+		_sumir_baixo(Rect2(hero.position.x, hero.end.y - 200, hero.size.x, 200), Color(bg, 0.9 * a))
+	else:
+		m._grad(Rect2(hero.position, Vector2(hero.size.x * 0.75, hero.size.y)), Color(bg, a), Color(bg, 0.0), true)
 	_r(hero, Color(0, 0, 0, 0), 4, Color(acc, a), 3)
 	if not it.is_empty():
 		var larg := minf(hero.size.x * 0.6, 520.0)
