@@ -203,6 +203,7 @@ var quit_at: float = -1.0
 var theme_key: String = "auto"
 # Design 2.0 (dez/2026): o estilo da tela inicial (estilos.gd). "ps3" é a XMB original, guardada como tema.
 const Estilos = preload("res://estilos.gd")
+const Marca = preload("res://marca.gd")   # 15/dez: marca do SkyStation e intro antes de abrir jogo
 # 11/dez: desfoque gaussiano atrás das janelas por cima do menu ("quem está usando", Y, avisos, troféus…).
 # Um ColorRect lê o que já foi desenhado na tela e borra; a camada de cima desenha a janela nítida.
 const DESFOQUE_SHADER := """
@@ -256,7 +257,9 @@ const TR_FECHAR := 0.65
 var abrindo: Dictionary = {}       # 13.16: o que o sky-emu diz que está fazendo (abrindo.json)
 var abrindo_at: float = 0.0
 const SPLASH_ANIMADO := 10.0    # segundos de abertura animada antes de o menu "dormir" atrás do jogo
-var tr_kind: String = ""        # "abrir" | "fechar"
+var tr_kind: String = ""        # "abrir" | "fechar" | "intro"
+var marca                       # marca.gd: intro animada com o símbolo S·S (o controle)
+var intro_jogo_t: float = -1.0  # tempo da intro em curso (-1 = nenhuma); continua depois que o jogo começa a abrir
 var tr_t: float = 0.0
 var tr_g: Dictionary = {}
 var tr_from: Rect2 = Rect2()
@@ -464,6 +467,7 @@ func _ready() -> void:
 		estilo = Estilos.PADRAO
 	cor_key = _read_text(conf_dir + "/cor", "").strip_edges()
 	est = Estilos.new(self)
+	marca = Marca.new(self)
 	_apply_theme(true)
 	_apply_tv_scale()
 	_make_glow()
@@ -588,7 +592,12 @@ func _process(delta: float) -> void:
 				splash_dormindo = false
 				OS.low_processor_usage_mode = false
 				Engine.max_fps = 30
+		if intro_jogo_t >= 0.0:
+			intro_jogo_t += delta
+			if intro_jogo_t >= Marca.DURACAO:
+				intro_jogo_t = -1.0
 		if not OS.is_process_running(running_pid):
+			intro_jogo_t = -1.0
 			_on_game_closed()
 		elif not splash_dormindo:
 			if t - launch_t < (2.0 if modo_leve else SPLASH_ANIMADO) or not abrindo.is_empty():   # 13.51: leve dorme logo
@@ -656,7 +665,15 @@ func _process(delta: float) -> void:
 			queue_redraw()
 	if tr_kind != "":
 		tr_t += delta
-		if tr_kind == "abrir" and (tr_t >= TR_ABRIR or modo_leve):
+		if tr_kind == "intro":
+			intro_jogo_t = tr_t
+			# A ou B pula direto para o momento em que o jogo abre
+			if tr_t > 0.2 and (Input.is_action_just_pressed("sky_accept") or Input.is_action_just_pressed("sky_back")):
+				tr_t = Marca.LANCA
+				intro_jogo_t = maxf(intro_jogo_t, 2.15)   # e já começa a sair
+			if tr_t >= Marca.LANCA:
+				_launch_now(tr_g)
+		elif tr_kind == "abrir" and (tr_t >= TR_ABRIR or modo_leve):
 			_launch_now(tr_g)
 		elif tr_kind == "fechar" and (tr_t >= TR_FECHAR or modo_leve):
 			tr_kind = ""
@@ -1866,6 +1883,7 @@ func _build_cats() -> void:
 		_act("Este aparelho", _hw_txt(), "hwprofile", "info"),
 		_act("Medição de desempenho", _fps_txt(), "fps", "gauge"),
 		_act("Avisos por cima do jogo", _overlay_txt(), "gamescope", "bell"),
+		_act("Intro ao abrir jogo", _intro_txt(), "intro_jogo", "play"),
 		_act("Informações do sistema", "Hardware e versão", "settings:3", "info"),
 		_act("Atualizar o SkyStation", _update_txt(), "update", "refresh"),
 	]
@@ -2012,6 +2030,8 @@ func _refresh_sys_items() -> void:
 					it["sub"] = _update_txt()
 				"boot_sound":
 					it["sub"] = "Desligado" if FileAccess.file_exists(conf_dir + "/ligar.off") else "Ligado"
+				"intro_jogo":
+					it["sub"] = _intro_txt()
 				"wake_pad":
 					it["sub"] = _wake_txt()
 				"tv":
@@ -2031,7 +2051,7 @@ const SYS_GRUPOS := [
 	["perfis", "Perfis", "friends", ["profile", "profile_new", "settings:5"]],
 	["conect", "Conectividade", "wifi", ["settings:0", "settings:1", "settings:4", "receive"]],
 	["audio", "Áudio", "sound", ["slider:volume", "audio_out", "music", "sounds", "boot_sound"]],
-	["tela", "Tela e temas", "palette", ["goto:temas", "slider:brilho", "tv", "gamescope"]],
+	["tela", "Tela e temas", "palette", ["goto:temas", "slider:brilho", "tv", "gamescope", "intro_jogo"]],
 	["controles", "Controles", "pad", ["wake_pad", "touchpad"]],
 	["desempenho", "Desempenho e energia", "gauge", ["power_info", "modo_leve", "fps", "hwprofile"]],
 	["armazenamento", "Armazenamento", "drive", ["storage"]],
@@ -2262,7 +2282,7 @@ func _activate() -> void:
 		"trofeus_janela":
 			_trof_abrir()
 			return
-		"theme", "fps", "hwprofile", "sounds", "music", "boot_sound", "tv", "touchpad", "wake_pad", "modo_leve", "estilo", "cor":
+		"theme", "fps", "hwprofile", "sounds", "music", "boot_sound", "tv", "touchpad", "wake_pad", "modo_leve", "estilo", "cor", "intro_jogo":
 			_abrir_seletor(action, false)
 			return
 		"wallpaper":
@@ -2350,13 +2370,22 @@ func _launch(g: Dictionary) -> void:
 	# primeiro a transição; o jogo abre quando a capa chega ao centro (_process → _launch_now)
 	if tr_kind != "" or running_pid != -1 or not g.has("exec"):
 		return
-	tr_kind = "abrir"
+	tr_kind = "intro" if _intro_ligada(g) else "abrir"
 	tr_t = 0.0
 	tr_g = g
+	if tr_kind == "intro":
+		intro_jogo_t = 0.0
+		marca.tocar()
 	tr_art = art_tex if art_for == str(g.get("id", "")) else null
 	tr_from = sel_rect if sel_rect.has_area() else Rect2(size.x * 0.25 - 40, size.y * 0.5 - 52, 78, 104)
 	panel_open = false
 	queue_redraw()
+
+
+# 15/dez: a intro da marca roda antes de jogos (não de apps como o Terminal); some no modo leve e pode ser
+# desligada em Sistema → Tela e temas → "Intro ao abrir jogo" (arquivo intro.off).
+func _intro_ligada(g: Dictionary) -> bool:
+	return not modo_leve and str(g.get("type", "")) != "app" and not FileAccess.file_exists(conf_dir + "/intro.off")
 
 
 func _launch_now(g: Dictionary) -> void:
@@ -2979,9 +3008,11 @@ func _abrir_seletor(a: String, do_painel: bool) -> void:
 					low_gfx = modo_leve or ad.contains("llvmpipe") or ad.contains("softpipe") or FileAccess.file_exists(conf_dir + "/visual.leve")
 					_apply_power_mode()
 					_toast("Modo leve ligado: ondas paradas, sem brilho, sons e música" if modo_leve else "Modo leve desligado", 3.0, "gauge"))
-		"boot_sound", "tv", "touchpad", "wake_pad":
-			var arq: String = {"boot_sound": "/ligar.off", "tv": "/tv-grande.off", "touchpad": "/touchpad.off", "wake_pad": "/acordar.off"}[a]
-			var nome: String = {"boot_sound": "Som ao ligar", "tv": "Interface maior na TV", "touchpad": "Touchpad do controle", "wake_pad": "Ligar pelo controle"}[a]
+		"boot_sound", "tv", "touchpad", "wake_pad", "intro_jogo":
+			var arq: String = {"boot_sound": "/ligar.off", "tv": "/tv-grande.off", "touchpad": "/touchpad.off", "wake_pad": "/acordar.off",
+				"intro_jogo": "/intro.off"}[a]
+			var nome: String = {"boot_sound": "Som ao ligar", "tv": "Interface maior na TV", "touchpad": "Touchpad do controle",
+				"wake_pad": "Ligar pelo controle", "intro_jogo": "Intro ao abrir jogo"}[a]
 			_picker_open(nome, liga, not FileAccess.file_exists(conf_dir + arq), func(v):
 				if bool(v):
 					DirAccess.remove_absolute(conf_dir + arq)
@@ -2992,6 +3023,12 @@ func _abrir_seletor(a: String, do_painel: bool) -> void:
 				if a == "boot_sound" and bool(v):
 					_play_file("ligar")
 				_refresh_sys_items())
+
+
+func _intro_txt() -> String:
+	if FileAccess.file_exists(conf_dir + "/intro.off"):
+		return "Desligada"
+	return "Ligada: o símbolo SkyStation antes de cada jogo (A ou B pula)" + ("  ·  pausada no modo leve" if modo_leve else "")
 
 
 func _fundo_txt() -> String:
@@ -4586,6 +4623,8 @@ func _draw() -> void:
 		camada.queue_redraw()
 	if running_pid != -1:
 		_draw_splash(w, h, 1.0, 1.0)
+		if intro_jogo_t >= 0.0:
+			marca.desenhar(w, h, intro_jogo_t)
 		return
 	_draw_intro(w, h)
 	if ui_alpha <= 0.0:
@@ -6011,7 +6050,11 @@ func _splash_rect(w: float, h: float) -> Rect2:
 
 
 func _draw_transicao(w: float, h: float) -> void:
-	if tr_kind == "abrir":
+	if tr_kind == "intro":
+		if intro_jogo_t >= 0.3:   # o fundo da intro já cobre tudo: a abertura fica pronta por trás
+			_draw_splash(w, h, 1.0, 1.0)
+		marca.desenhar(w, h, intro_jogo_t)
+	elif tr_kind == "abrir":
 		var e := _ease(tr_t / TR_ABRIR)
 		_draw_splash(w, h, e, e, _rlerp(tr_from, _splash_rect(w, h), e) if tr_from.has_area() else Rect2())
 	elif tr_kind == "fechar":
