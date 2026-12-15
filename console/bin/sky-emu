@@ -319,12 +319,18 @@ ps3)
     # exigem a pasta vazia PS3_GAME/USRDIR/ASSASSIN_ISO, que alguns dumps perdem.
     case "${ROM,,}" in *.iso)
         TID="$(python3 -c 'import importlib.machinery as m,sys; p=m.SourceFileLoader("p","/opt/skystation/bin/sky-ps3").load_module(); print((p.game_info(sys.argv[1]) or {}).get("id",""))' "$ROM" 2>/dev/null || true)"
-        case " BLUS30089 BLES00158 BLJM60052 " in *" $TID "*)
-            DEST="${ROM%.*}"
-            # 13.12: a extração agora é do sky-instalar (tela Instalando, em segundo plano no menu).
-            [ -d "$DEST/PS3_GAME" ] || fail "PS3: este jogo está sendo preparado (tela Instalando, só na 1ª vez). Espere terminar e abra de novo."
-            ROM="$DEST" ;;
-        esac ;;
+        DEST="${ROM%.*}"
+        CHAVE="${TID:-$(basename "$ROM")}"; CHAVE="${CHAVE^^}"
+        # 13.58: além dos AC, os jogos que o RPCS3 recusou pelo .iso (lista do sky-emu, abaixo) também viram pasta.
+        ISOPASTA="$HOME/.config/skystation/ps3-iso-pasta"
+        if [ -d "$DEST/PS3_GAME" ]; then
+            ROM="$DEST"                              # já existe a cópia em pasta: qualquer RPCS3 abre
+        else
+            case " BLUS30089 BLES00158 BLJM60052 $(tr '\n' ' ' <"$ISOPASTA" 2>/dev/null) " in *" $CHAVE "*)
+                # 13.12: a extração agora é do sky-instalar (tela Instalando, em segundo plano no menu).
+                fail "PS3: este jogo está sendo preparado (tela Instalando, só na 1ª vez). Espere terminar e abra de novo." ;;
+            esac
+        fi ;;
     esac
     # O sky-ps3 desliga as telas de aviso do RPCS3, configura o controle ligado agora, instala o
     # firmware na primeira vez (demora alguns minutos) e devolve o usuário do perfil em uso.
@@ -361,11 +367,16 @@ ps3)
     RPID=$!
     trap 'kill "$RPID" 2>/dev/null' TERM INT HUP
     FALHOU=""
+    # 13.58: confere também depois que o RPCS3 fecha sozinho (antes, se ele saía no 1º segundo, o loop parava
+    # sem olhar o log e o menu só dizia que o jogo fechou).
+    rp_falhou() {
+        [ -f "$RPLOG" ] && [ "$(stat -c %Y "$RPLOG" 2>/dev/null || echo 0)" -ge "$INI" ] && \
+            grep -E "Invalid or unsupported file format|with cli argument failed|Corrupt ISO file|Failed to (boot|mount) (the )?(ISO|disc)" "$RPLOG" 2>/dev/null \
+                | grep -qF "$(basename "$ROM")"
+    }
     for _ in $(seq 1 90); do
-        kill -0 "$RPID" 2>/dev/null || break
-        if [ -f "$RPLOG" ] && [ "$(stat -c %Y "$RPLOG" 2>/dev/null || echo 0)" -ge "$INI" ] && \
-           grep -E "Invalid or unsupported file format|with cli argument failed|Corrupt ISO file" "$RPLOG" 2>/dev/null \
-               | grep -qF "$(basename "$ROM")"; then
+        kill -0 "$RPID" 2>/dev/null || { sleep 1; rp_falhou && FALHOU=1; break; }
+        if rp_falhou; then
             FALHOU=1; break
         fi
         sleep 1
@@ -375,11 +386,21 @@ ps3)
         RPV="$(cat /opt/rpcs3/.skystation-versao 2>/dev/null || echo nova)"
         case "${ROM,,}" in
         *.iso)
-            if [ -x /usr/local/bin/skystation-emuladores ] && \
+            # 13.58: 1ª recusa = volta o RPCS3 para a versão que abria (13.55). Se a de antes também recusar
+            # (ou não houver para onde voltar), o .iso vira pasta pelo sky-instalar (tela Instalando, só uma
+            # vez): como pasta PS3_GAME/… qualquer versão do RPCS3 abre, inclusive as próximas.
+            MARCA="$HOME/.local/state/skystation/ps3-iso-recusado/$CHAVE"
+            mkdir -p "${MARCA%/*}"
+            if [ ! -e "$MARCA" ] && [ -x /usr/local/bin/skystation-emuladores ] && \
                /usr/local/bin/skystation-emuladores pedir recusar rpcs3 >/dev/null 2>&1; then
+                echo "$RPV" >"$MARCA"
                 fail "PS3: o RPCS3 $RPV não abre este .iso (a versão de antes abria). Estou voltando o RPCS3 para a versão que funcionava: espere 1 minuto e abra o jogo de novo." 4
             fi
-            fail "PS3: o RPCS3 $RPV não abre este .iso. Vá em SkyStore → Emuladores → RPCS3 → Restaurar cópia verificada." 4 ;;
+            echo "$RPV" >>"$MARCA"
+            mkdir -p "$HOME/.config/skystation"
+            grep -qxF "$CHAVE" "$HOME/.config/skystation/ps3-iso-pasta" 2>/dev/null || \
+                echo "$CHAVE" >>"$HOME/.config/skystation/ps3-iso-pasta"
+            fail "PS3: o RPCS3 $RPV não abre este .iso. Vou transformar o jogo em pasta (tela Instalando, só desta vez; precisa de espaço livre do tamanho do .iso no HD). Quando terminar, abra de novo." 4 ;;
         *)
             fail "PS3: o RPCS3 não conseguiu abrir o jogo (pasta sem PS3_GAME/USRDIR/EBOOT.BIN?). O motivo está em SKYROMS/diag." 4 ;;
         esac
