@@ -72,6 +72,7 @@ const THEMES := {
 const THEME_ORDER := ["auto", "noite", "oceano", "aurora", "crepusculo", "brasa", "grafite"]
 
 const INTRO_LEN := 3.4
+const LOGO_BOOT_LARG := 300.0   # largura em pixels reais do símbolo na tela de boot (= system/plymouth/skystation/logo.png)
 const MONTHS := ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 const WEEKDAYS := ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
 
@@ -229,7 +230,7 @@ void fragment() {
 	COLOR = vec4(mix(cor, tinta.rgb, tinta.a * forca), forca);
 }
 """
-const CORES := [["Padrão do estilo", ""], ["Ciano", "22d3ee"], ["Âmbar", "ffb020"], ["Lima", "c6f432"],
+const CORES := [["Padrão do estilo", ""], ["Céu SkyStation", "4fd3ff"], ["Pulso SkyStation", "3d2bff"], ["Ciano", "22d3ee"], ["Âmbar", "ffb020"], ["Lima", "c6f432"],
 	["Magenta", "ff4fd8"], ["Violeta", "8b5cf6"], ["Laranja", "ff7a1a"], ["Vermelho", "e8361f"], ["Branco", "f2f6ff"]]
 var estilo: String = Estilos.PADRAO
 var _cv: CanvasItem = self   # onde _icon/_rrect/_text desenham (outra tela pode emprestar os ícones)
@@ -259,6 +260,7 @@ var abrindo_at: float = 0.0
 const SPLASH_ANIMADO := 10.0    # segundos de abertura animada antes de o menu "dormir" atrás do jogo
 var tr_kind: String = ""        # "abrir" | "fechar" | "intro"
 var marca                       # marca.gd: intro animada com o símbolo S·S (o controle)
+var energia_t0: float = 0.0     # quando "Desligando…"/"Reiniciando…" começou (animação do símbolo)
 var intro_jogo_t: float = -1.0  # tempo da intro em curso (-1 = nenhuma); continua depois que o jogo começa a abrir
 var tr_t: float = 0.0
 var tr_g: Dictionary = {}
@@ -302,7 +304,6 @@ var sfx: Dictionary = {}
 var styles: Dictionary = {}
 var glow_tex: GradientTexture2D
 var side_tex: GradientTexture2D
-var logo_tex: Texture2D = null
 
 var status_t: float = 0.0
 var wifi_q: int = -1
@@ -376,6 +377,7 @@ var upd_bar: float = 0.0     # o que a barra mostra (anda suave até upd_pct)
 var update_check_at: float = 20.0
 var bg_threads: Array = []
 var toast_icon: String = ""
+var toast_ini: float = 0.0     # quando o aviso apareceu (o símbolo animado dos avisos "marca-*" usa)
 
 # Fase 5.7
 var disk_detail: String = ""
@@ -471,7 +473,6 @@ func _ready() -> void:
 	_apply_theme(true)
 	_apply_tv_scale()
 	_make_glow()
-	logo_tex = _load_tex(ProjectSettings.globalize_path("res://logo.png"))  # a mesma logo da tela de boot
 	sounds_dir = ProjectSettings.globalize_path("res://").path_join("../sounds").simplify_path()
 	_make_sounds()
 	_make_music()
@@ -2359,9 +2360,11 @@ func _activate() -> void:
 			quit_at = t + 0.8
 		"reboot":
 			busy_msg = "Reiniciando…"
+			energia_t0 = t
 			OS.execute("systemctl", ["reboot"])
 		"poweroff":
 			busy_msg = "Desligando…"
+			energia_t0 = t
 			OS.execute("systemctl", ["poweroff"])
 	_refresh_sys_items()
 
@@ -3317,6 +3320,7 @@ func _toast(msg: String, seconds: float = 2.8, icon: String = "") -> void:
 	toast_msg = msg
 	toast_t = seconds
 	toast_icon = icon
+	toast_ini = t
 
 
 # ---------------------------------------------------------------- Fase 5.6: utilidades
@@ -3522,8 +3526,8 @@ func _poll_events() -> void:
 			_refresh_sys_items()
 		if Time.get_unix_time_from_system() - float(ev.get("t", 0)) > 20.0:
 			continue   # aviso antigo (chegou durante um jogo): não mostra fora de hora
-		var icons := {"amigo": "friends", "mensagem": "bell", "nuvem": "download", "trofeu-amigo": "trophy",
-			"central": "download", "controle": "pad", "usb": "usb", "pendrive": "drive", "jogo": "disc", "disco": "disc", "tv": "monitor", "trofeu": "trophy",
+		var icons := {"amigo": "friends", "mensagem": "bell", "nuvem": "marca-nuvem", "trofeu-amigo": "trophy",
+			"central": "download", "controle": "marca-rumble", "usb": "usb", "pendrive": "drive", "jogo": "disc", "disco": "disc", "tv": "monitor", "trofeu": "trophy",
 			"bateria": "battery", "energia": "battery", "calor": "thermo"}
 		_toast(text, 3.5, str(icons.get(kind, "info")))
 		if kind in ["controle", "energia", "bateria", "amigo", "mensagem"]:
@@ -4087,6 +4091,7 @@ func _tick_idle(delta: float) -> void:
 			off_countdown = -1.0
 			if on_battery:
 				busy_msg = "Desligando por inatividade…"
+				energia_t0 = t
 				OS.execute("systemctl", ["poweroff"])
 			else:
 				_suspend()   # na tomada: modo de espera (o controle acorda)
@@ -4663,7 +4668,9 @@ func _draw() -> void:
 		var tw := minf(tsz.x, maxw) + 48.0 + icon_w
 		var r := Rect2(w - tw - 48.0, 100, tw, maxf(44.0, tsz.y + 18.0))   # canto superior direito, como as notificações de console
 		_rrect(r, Color(0, 0, 0, 0.62 * ta), 22, Color(accent, 0.55 * ta), 1)
-		if toast_icon != "":
+		if toast_icon.begins_with("marca"):   # 15/dez: símbolo animado (controle vibrando, nuvem, boas-vindas)
+			marca.mini(toast_icon, Vector2(r.position.x + 32, r.position.y + 22), 22.0, t - toast_ini, accent, ta)
+		elif toast_icon != "":
 			_icon(toast_icon, Vector2(r.position.x + 32, r.position.y + 22), 24.0, Color(accent, ta))
 		_cv.draw_multiline_string(font, Vector2(r.position.x + 24 + icon_w, r.position.y + 29), toast_msg,
 			HORIZONTAL_ALIGNMENT_LEFT, maxw, 18, -1, Color(WHITE, ta))
@@ -4698,29 +4705,18 @@ func _draw_intro(w: float, h: float) -> void:
 		return
 	var pulse := 0.85 + 0.15 * sin(intro_t * 3.0)
 	var flash: float = clamp(1.0 - absf(intro_t - 1.2) / 0.4, 0.0, 1.0)  # lampejo quando o acorde toca
-	_glow(center, 420.0, Color(accent, (0.20 * pulse + 0.18 * flash) * la))
-	if logo_tex != null:
-		var lsize := logo_tex.get_size() * px * (1.0 - 0.25 * e_out)
-		var r := Rect2(center - lsize / 2.0, lsize)
-		_cv.draw_texture_rect(logo_tex, r, false, Color(1, 1, 1, la))
-		if flash > 0.0:
-			_cv.draw_texture_rect(logo_tex, r, false, Color(1.4, 1.4, 1.4, 0.35 * flash * la))
-	else:
-		var big := 64
-		var sky_w := font_bold.get_string_size("Sky", HORIZONTAL_ALIGNMENT_LEFT, -1, big).x
-		var sta_w := font_bold.get_string_size("Station", HORIZONTAL_ALIGNMENT_LEFT, -1, big).x
-		var x0 := center.x - (sky_w + sta_w) / 2.0
-		_text("Sky", Vector2(x0, center.y + 22), big, Color(WHITE, la), true)
-		_text("Station", Vector2(x0 + sky_w, center.y + 22), big, Color(accent, la), true)
-	var tag_a: float = clamp((intro_t - 0.9) / 0.6, 0.0, 1.0) * la
-	_text("seu console, do seu jeito", Vector2(0, center.y + 92.0 * px), 19, Color(MUTED, tag_a), false, w,
-		HORIZONTAL_ALIGNMENT_CENTER)
+	_glow(center, 420.0, Color(Marca.PULSO, (0.22 * pulse + 0.12 * flash) * la))
+	# 15/dez: o símbolo da marca, parado no mesmo lugar e tamanho da tela de boot (Plymouth), ganha vida:
+	# clique de luz na diagonal, balanço de controle e o SKYSTATION embaixo (marca.gd → ligar)
+	var larg := LOGO_BOOT_LARG * px * (1.0 - 0.25 * e_out)
+	marca.ligar(center, larg, intro_t, la)
+	var tag_a: float = clamp((intro_t - 1.2) / 0.6, 0.0, 1.0) * la
+	_text("seu console, do seu jeito", Vector2(0, center.y + larg / Marca.ASPECTO * 0.8 + larg * 0.16 + 34.0 * px), 17,
+		Color(MUTED, tag_a), false, w, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_header(w: float, _h: float, a: float) -> void:
-	_text_shadow("Sky", Vector2(52, 58), 26, Color(WHITE, a), true)
-	var sw := font_bold.get_string_size("Sky", HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
-	_text_shadow("Station", Vector2(52 + sw, 58), 26, Color(accent, a), true)
+	marca.logo_horizontal(52, 50, 25, Marca.PULSO, Marca.CEU, WHITE, a)   # 15/dez: a marca no lugar do texto
 	if profile_name != "":   # perfil e troféus
 		var who := profile_name
 		if jogador2_nome != "":
@@ -5219,9 +5215,12 @@ func _draw_notifs(w: float, h: float) -> void:
 func _draw_busy(w: float, h: float) -> void:
 	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
 	var c := Vector2(w / 2.0, h / 2.0 - 30)
-	for i in 10:
-		var ang := t * 4.0 + i * TAU / 10.0
-		_cv.draw_circle(c + Vector2(cos(ang), sin(ang)) * 26.0, 4.0, Color(accent, float(i + 1) / 10.0))
+	# 15/dez: animações da marca no lugar do anel de pontos: desligar/reiniciar soltam as metades do símbolo;
+	# o resto (atualizar, copiar disco…) usa o "carregando"
+	if busy_msg.begins_with("Desligando") or busy_msg == "Reiniciando…":
+		marca.desligar(c, 120.0, t - energia_t0, 1.0, busy_msg == "Reiniciando…")
+	else:
+		marca.carregando(c, 96.0, t, 1.0, false, accent)
 	_text(busy_msg, Vector2(0, c.y + 72), 22, WHITE, false, w, HORIZONTAL_ALIGNMENT_CENTER)
 	if busy_thread != null and upd_pct >= 0.0:   # 13.56: barra da atualização do SkyStation
 		var bw := minf(520.0, w * 0.6)
@@ -6101,10 +6100,8 @@ func _draw_splash(w: float, h: float, fundo_a: float, capa_a: float, r: Rect2 = 
 	var base_y := h * 0.40 + h * 0.22 + 52.0
 	_text_shadow(str(g.get("title", "")), Vector2(0, base_y), 30, Color(WHITE, na), true, w, HORIZONTAL_ALIGNMENT_CENTER)
 	if running_pid != -1:
-		var c := Vector2(w / 2.0, base_y + 46.0)
-		for i in 12:
-			var ang := t * 5.0 + i * TAU / 12.0
-			_cv.draw_circle(c + Vector2(cos(ang), sin(ang)) * 13.0, 2.4, Color(WHITE, na * float(i + 1) / 12.0))
+		# 15/dez: no lugar do anel de pontos, o símbolo da marca "carregando" (metades respiram, luz na diagonal)
+		marca.carregando(Vector2(w / 2.0, base_y + 46.0), 56.0, t - launch_t, na)
 		if not abrindo.is_empty():
 			_draw_abrindo(w, base_y + 86.0, na)
 
@@ -6687,7 +6684,7 @@ func _selo_original(r: Rect2, a: float) -> void:
 	var fs := int(clampf(lado * 0.085, 9.0, 18.0))
 	var hh := fs * 1.9
 	var txt := "SKY" if lado < 150.0 else "SKYSTATION"
-	var ww := font_bold.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + hh * 1.25
+	var ww := font_bold.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + hh * 1.45
 	var x0 := r.position.x
 	var y0 := r.position.y + hh * 0.45
 	var ch := hh * 0.5   # o chanfro na ponta direita
@@ -6697,8 +6694,8 @@ func _selo_original(r: Rect2, a: float) -> void:
 	_cv.draw_colored_polygon(pts, cor)
 	_cv.draw_line(Vector2(x0, y0 + 1), Vector2(x0 + ww - 1, y0 + 1), Color(1, 1, 1, 0.35 * a), 1.0)
 	var ink := Color(0.04, 0.05, 0.1, a) if accent.get_luminance() > 0.55 else Color(1, 1, 1, a)
-	_estrela(Vector2(x0 + hh * 0.45, y0 + hh * 0.5), hh * 0.3, ink)
-	_text(txt, Vector2(x0 + hh * 0.8, y0 + hh * 0.5 + fs * 0.36), fs, ink, true)
+	marca.simbolo(Vector2(x0 + hh * 0.55, y0 + hh * 0.5), hh * 0.72, ink, ink, 1.0)   # 15/dez: o símbolo no lugar da estrela
+	_text(txt, Vector2(x0 + hh * 1.0, y0 + hh * 0.5 + fs * 0.36), fs, ink, true)
 
 
 # ---------------------------------------------------------------- 13.21: Quem vai jogar?
@@ -6808,7 +6805,7 @@ func _quem_input(_delta: float) -> void:
 				if _controles_ligados() < 2:   # um controle só: não há Jogador 2 para perguntar
 					_load_profile(["dupla", "nenhum"])
 					quem_open = false
-					_toast("Olá, " + profile_name + "!", 2.5, "pad")
+					_toast("Olá, " + profile_name + "!", 2.5, "marca")
 					cooldown = 0.3
 					return
 				quem_passo = 2

@@ -21,9 +21,10 @@ const DESCR := {
 	"ps3": "A interface original, com as ondas e as cores do Tema",
 }
 # cor de destaque própria de cada estilo (a "Cor de destaque" das Configurações pode trocar)
+# 15/dez: o Névoa (padrão) usa o Pulso da marca (#3d2bff)
 const DESTAQUE := {
 	"cinema": Color("e8463c"), "holo": Color("22d3ee"), "mosaico": Color("c6f432"),
-	"nevoa": Color("0e7490"), "terminal": Color("4ade80"), "neon": Color("ff4fd8"),
+	"nevoa": Color("3d2bff"), "terminal": Color("4ade80"), "neon": Color("ff4fd8"),
 }
 # estilos em que os itens ficam numa fileira: ◀ ▶ andam nos itens e L1/R1 trocam de categoria (11/dez)
 const FILEIRA := ["cinema", "holo", "mosaico", "nevoa", "neon"]
@@ -435,7 +436,7 @@ func _cinema(w: float, h: float, a: float) -> void:
 	m.draw_rect(Rect2(0, ar.end.y, w, h - ar.end.y), Color(bg, a))
 
 	# cabeçalho
-	_t("SKYSTATION", Vector2(52, 52), 24, Color(acc, a), true)
+	var logo_w: float = m.marca.logo_horizontal(52, 44, 22, acc, acc.lightened(0.35), acc, a)
 	var hr := _hora()
 	var hw := _tw(hr, 15, true)
 	_t(hr, Vector2(w - 52 - hw, 51), 15, Color(txt, a), true)
@@ -443,7 +444,7 @@ func _cinema(w: float, h: float, a: float) -> void:
 	_r(av, Color(acc, a), 6)
 	_t(_quem().substr(0, 1).to_upper(), Vector2(av.position.x, 51), 15, Color(bg, a), true, av.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var xp := _pads_hud(av.position.x - 18, 45, 13, mudo, acc, a)
-	var xa := 52.0 + _tw("SKYSTATION", 24, true) + 70.0
+	var xa := 52.0 + logo_w + 70.0
 	var abas := _abas(xa, xp - 70 - xa, 14, 26, false)
 	_ombros(abas, 46, 11, Color(1, 1, 1, 0.12), txt, a, 16)
 	for e in abas:
@@ -544,9 +545,7 @@ func _holo(w: float, h: float, a: float) -> void:
 	# cabeçalho
 	m.draw_rect(Rect2(0, 0, w, 64), Color(bg, 0.7 * a))
 	m.draw_rect(Rect2(0, 64, w, 1), Color(acc, 0.18 * a))
-	_t("SKY", Vector2(48, 42), 22, Color(txt, a), true)
-	_t("//", Vector2(48 + _tw("SKY", 22, true), 42), 22, Color(acc, a), true)
-	_t("STATION", Vector2(48 + _tw("SKY//", 22, true), 42), 22, Color(txt, a), true)
+	m.marca.logo_horizontal(48, 33, 19, acc, acc.lightened(0.35), txt, a)
 	var hr := _hora()
 	var ini := _quem().substr(0, 2).to_upper()
 	var chip := Rect2(w - 48 - 36, 14, 36, 36)
@@ -690,8 +689,7 @@ func _mosaico(w: float, h: float, a: float) -> void:
 	var acc: Color = m.accent
 	_fundo(bg, a)
 	# cabeçalho
-	_r(Rect2(40, 34, 22, 22), Color(acc, a), 6)
-	_t("skystation", Vector2(72, 53), 22, Color(txt, a), true)
+	m.marca.logo_horizontal(40, 46, 22, acc, acc.lightened(0.35), txt, a)
 	var hr := _hora()
 	var av := Rect2(w - 80, 26, 40, 40)
 	_r(av, Color(acc, a), 12)
@@ -876,7 +874,7 @@ func _nevoa(w: float, h: float, a: float) -> void:
 	_sumir_esq(Rect2(ar.position.x, 0, 280, ar.size.y), Color(bg, a))
 	_sumir_baixo(Rect2(ar.position.x, ar.end.y - 160, ar.size.x, 160), Color(bg, a))
 	# cabeçalho
-	_t("skystation", Vector2(56, 62), 20, Color(tinta, a), true)
+	m.marca.logo_horizontal(56, 56, 26, m.Marca.INDIGO, m.Marca.INDIGO, tinta, a)   # Névoa: a marca na cor-mãe
 	var av := Vector2(w - 76, 56)
 	m.draw_circle(av, 21, Color(0, 0, 0, 0.06 * a))
 	m.draw_circle(av, 20, Color(1, 1, 1, a))
@@ -1061,7 +1059,7 @@ func _neon(w: float, h: float, a: float) -> void:
 	m.draw_rect(Rect2(0, hz - 1, w, 2), Color(rosa, a))
 	m._glow(Vector2(w / 2.0, hz), w * 0.45, Color(rosa, 0.18 * a))
 	# cabeçalho
-	_t("SKY·STATION", Vector2(48, 50), 22, Color(ciano, a), true)
+	m.marca.logo_horizontal(48, 42, 21, rosa, ciano, ciano, a)
 	var dir := "P1 · %s · %s" % [_quem().to_upper(), _hora()]
 	_t(dir, Vector2(w - 48 - _tw(dir, 14), 49), 14, Color(mudo, a))
 	var xp := _pads_hud(w - 64 - _tw(dir, 14), 44, 12, mudo, ciano, a)

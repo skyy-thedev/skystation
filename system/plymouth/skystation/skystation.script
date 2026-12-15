@@ -1,6 +1,6 @@
 # SkyStation: animação de boot (Plymouth, linguagem "script").
-# Camadas: fundo azul-noite (o mesmo do launcher) + duas ondas que deslizam em sentidos opostos
-# + brilho que "respira" atrás da logo + partículas subindo + três pontos de carregando.
+# Camadas: fundo Noite→índigo (cores da marca) + duas ondas que deslizam em sentidos opostos
+# + brilho que "respira" atrás do símbolo S·S (logo.png, 300 px: o launcher continua dele) + partículas subindo + três pontos de carregando.
 # Cada onda é uma imagem com DUAS voltas completas (largura 2W depois de escalada): deslocando-a
 # de 0 a W e recomeçando, a tela sempre mostra o miolo da imagem e nunca uma emenda.
 
@@ -8,8 +8,8 @@ W = Window.GetWidth();
 H = Window.GetHeight();
 X0 = Window.GetX();
 Y0 = Window.GetY();
-Window.SetBackgroundTopColor(0.016, 0.031, 0.090);
-Window.SetBackgroundBottomColor(0.051, 0.102, 0.290);
+Window.SetBackgroundTopColor(0.027, 0.031, 0.082);   # Noite #070815 (marca, dez/2026)
+Window.SetBackgroundBottomColor(0.071, 0.039, 0.259);  # índigo profundo
 
 # ---- ondas
 wa.image = Image("wave-a.png");
