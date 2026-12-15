@@ -196,6 +196,7 @@ FORA="$TRAB/fora.txt"
 /var/lib/systemd/coredump/*
 /var/lib/skystation/pedidos/*
 /var/lib/skystation/atualizar/*
+/var/lib/skystation/pc-pontos.tsv
 /root/.cache
 /root/.*_history
 /root/.ssh
@@ -212,7 +213,7 @@ EOF
              .config/gh .config/git .ssh .gnupg .gitconfig .git-credentials .*_history .lesshst .viminfo \
              .config/skystation/rede.json .config/skystation/seguranca-liberados.json \
              .config/skystation/resolucao .config/skystation/video .config/skystation/compositor.falhou \
-             .config/skystation/perfil .config/skystation/touchpad.off; do
+             .config/skystation/perfil .config/skystation/touchpad.off .config/skystation/ps3-iso-pasta; do
         echo "$CASA/$p"
     done
     if [ "$PERFIL" = 4 ]; then

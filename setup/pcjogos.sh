@@ -96,22 +96,53 @@ install -d -m 755 "$ALVO"
 install -d -o "$USER_NAME" -g "$USER_NAME" "$LOCAL"
 steam_json=""; epic_json=""; n=0; e=0
 
+# 13.58: o nome de cada montagem (steamN/epicN) fica FIXO de um boot para outro. Antes o N vinha da ordem em que
+# os discos apareciam: com outro pendrive/HD ligado (ou o disco com outro nome no Linux) a pasta da Epic virava
+# epic2, o Heroic seguia procurando o jogo em /mnt/pc/epic1 e dizia que não encontrou NENHUM jogo.
+# Mapa: "<UUID da partição>:<caminho dentro dela>" <tab> "<nome>".
+MAPA="${SKY_PC_MAPA:-/var/lib/skystation/pc-pontos.tsv}"
+install -d -m 755 "${MAPA%/*}"
+declare -A NOME_DE USADO
+if [ -f "$MAPA" ]; then
+    while IFS=$'\t' read -r chave nome; do
+        [ -n "$chave" ] && [ -n "$nome" ] && NOME_DE[$chave]="$nome"
+    done <"$MAPA"
+fi
+# nome_fixo <steam|epic> <chave> -> põe em $NOME o nome (o mesmo do boot anterior, se houver). Na 1ª vez sai
+# igual ao de antes da 13.58 (a mesma ordem de procura, o menor número livre), para nada mudar de lugar.
+nome_fixo() {
+    local tipo="$1" chave="$2" i=1 v livre
+    NOME="${NOME_DE[$2]:-}"
+    if [ -n "$NOME" ] && [ -z "${USADO[$NOME]:-}" ]; then USADO[$NOME]=1; return; fi
+    while :; do
+        livre=1
+        [ -n "${USADO[$tipo$i]:-}" ] && livre=0
+        for v in "${NOME_DE[@]}"; do [ "$v" = "$tipo$i" ] && livre=0; done
+        [ "$livre" = 1 ] && break
+        i=$((i + 1))
+    done
+    NOME="$tipo$i"; NOME_DE[$chave]="$NOME"; USADO[$NOME]=1
+    printf '%s\t%s\n' "$chave" "$NOME" >>"$MAPA"
+}
+
 json_esc() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
-for dev in "${!PONTO[@]}"; do
+while IFS= read -r dev; do
+    [ -n "$dev" ] || continue
     mp="${PONTO[$dev]}"; modo="${MODO[$dev]}"
     letra="$(blkid -s LABEL -o value "$dev" 2>/dev/null)"; letra="${letra:-$(basename "$dev")}"
+    uuid="$(blkid -s UUID -o value "$dev" 2>/dev/null)"; uuid="${uuid:-$(basename "$dev")}"
     # Steam: pastas "steamapps" com appmanifest (D:\SteamLibrary, D:\Program Files (x86)\Steam, D:\Games\Steam…)
     while IFS= read -r -d '' sa; do
         ls "$sa"/appmanifest_*.acf >/dev/null 2>&1 || continue
-        n=$((n + 1)); lib="$ALVO/steam$n"; raiz="${sa%/*}"
+        n=$((n + 1)); raiz="${sa%/*}"; nome_fixo steam "$uuid:${raiz#"$mp"}"; lib="$ALVO/$NOME"
         install -d "$lib"
         mount --bind "$raiz" "$lib" && mount -o "remount,bind,$modo,exec,nosuid,nodev" "$lib" || { rmdir "$lib"; continue; }
         # compatdata e shadercache no pendrive (ext4), por cima das pastas do HD
         for sub in compatdata shadercache; do
-            install -d -o "$USER_NAME" -g "$USER_NAME" "$LOCAL/steam$n-$sub"
+            install -d -o "$USER_NAME" -g "$USER_NAME" "$LOCAL/${lib##*/}-$sub"
             [ -d "$lib/steamapps/$sub" ] || mkdir -p "$lib/steamapps/$sub" 2>/dev/null
-            [ -d "$lib/steamapps/$sub" ] && mount --bind "$LOCAL/steam$n-$sub" "$lib/steamapps/$sub"
+            [ -d "$lib/steamapps/$sub" ] && mount --bind "$LOCAL/${lib##*/}-$sub" "$lib/steamapps/$sub"
         done
         origem="${raiz#"$mp"/}"
         steam_json+="${steam_json:+,}{\"ponto\":$(json_esc "$lib"),\"origem\":$(json_esc "$letra/$origem"),\"modo\":\"$modo\"}"
@@ -122,7 +153,7 @@ for dev in "${!PONTO[@]}"; do
     declare -A MAES=()
     while IFS= read -r -d '' eg; do
         jogo="${eg%/*}"; mae="${jogo%/*}"
-        [ -n "${MAES[$mae]:-}" ] || { e=$((e + 1)); MAES[$mae]="$ALVO/epic$e"
+        [ -n "${MAES[$mae]:-}" ] || { e=$((e + 1)); nome_fixo epic "$uuid:${mae#"$mp"}"; MAES[$mae]="$ALVO/$NOME"
             install -d "${MAES[$mae]}"
             mount --bind "$mae" "${MAES[$mae]}" && mount -o "remount,bind,$modo,exec,nosuid,nodev" "${MAES[$mae]}" \
                 || { rmdir "${MAES[$mae]}"; MAES[$mae]="-"; }; }
@@ -165,7 +196,7 @@ PY
         log "Epic: ${jogo##*/} ($app) → ${MAES[$mae]}"
     done < <(find "$mp" -mindepth 2 -maxdepth 5 -type d -name .egstore -not -path '*/$RECYCLE.BIN/*' -print0 2>/dev/null)
     unset MAES
-done
+done < <(printf '%s\n' "${!PONTO[@]}")
 
 printf '{"t":%s,"steam":[%s],"epic":[%s],"hibernado":%s}\n' "$(date +%s)" "$steam_json" "$epic_json" \
     "$(hibernado && echo true || echo false)" >"$SAIDA.tmp" && chmod 644 "$SAIDA.tmp" && mv -f "$SAIDA.tmp" "$SAIDA"
