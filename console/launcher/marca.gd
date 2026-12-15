@@ -287,3 +287,146 @@ func _sintetizar() -> AudioStreamWAV:
 				v += sin(TAU * f * 2.0 * d) * env2 * 0.025
 		s[i] = v * 0.8
 	return m._pcm(s, rate)
+
+
+# ---------------------------------------------------------------- símbolo e logo em qualquer tela
+
+## Símbolo centrado em c, com largura larg. sep afasta as duas metades (fração da largura); giro em radianos.
+func simbolo(c: Vector2, larg: float, cor_a: Color, cor_b: Color, a: float, giro: float = 0.0, sep: float = 0.0) -> void:
+	if a <= 0.0:
+		return
+	var cv: CanvasItem = m._cv
+	cv.draw_set_transform(c, giro, Vector2.ONE)
+	if sep <= 0.0:
+		_poligono(SIMBOLO, larg, Vector2.ZERO, cor_a, cor_b, a)
+	else:
+		_poligono(METADE_E, larg, Vector2(-sep * larg, 0), cor_a, cor_b, a)
+		_poligono(METADE_D, larg, Vector2(sep * larg, 0), cor_a, cor_b, a)
+	cv.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Logo horizontal (símbolo + SKYSTATION) com o lado esquerdo em x e o meio da altura em y.
+## alt é a altura do símbolo; devolve a largura total (para quem desenha depois dele).
+func logo_horizontal(x: float, y: float, alt: float, cor_a: Color, cor_b: Color, cor_palavra: Color, a: float) -> float:
+	_carregar_palavra()
+	var larg := alt * ASPECTO
+	simbolo(Vector2(x + larg * 0.5, y), larg, cor_a, cor_b, a)
+	if palavra == null:
+		return larg
+	var ph := alt * 0.62
+	var pw := ph * palavra.get_width() / palavra.get_height()
+	var px := x + larg + alt * 0.34
+	m._cv.draw_texture_rect(palavra, Rect2(px, y - ph * 0.5, pw, ph), false, Color(cor_palavra, cor_palavra.a * a))
+	return px + pw - x
+
+
+## Cores da marca para o fundo atual: [cor_a, cor_b, tinta]
+func cores(claro: bool) -> Array:
+	return [INDIGO, INDIGO, TINTA] if claro else [PULSO, CEU, Color.WHITE]
+
+
+# ---------------------------------------------------------------- animações de ações
+
+## "Carregando": as metades respiram (afastam e voltam) e uma luz corre pela diagonal a cada volta.
+## Usada na abertura do jogo (enquanto o emulador carrega) e nas telas de espera.
+func carregando(c: Vector2, larg: float, tempo: float, a: float, claro: bool = false, luz: Color = CEU) -> void:
+	var k := cores(claro)
+	var ciclo := fposmod(tempo / 1.4, 1.0)
+	var resp := 0.5 - 0.5 * cos(ciclo * TAU)            # 0 → 1 → 0
+	simbolo(c, larg, k[0], k[1], a, 0.0, 0.035 * resp)
+	# luz que desce pela costura enquanto as metades voltam a se encaixar
+	var alt := larg / ASPECTO
+	var c0: Vector2 = c + Vector2((COSTURA[1].x - 0.5) * larg, (COSTURA[1].y - 0.5) * alt)
+	var c1: Vector2 = c + Vector2((COSTURA[0].x - 0.5) * larg, (COSTURA[0].y - 0.5) * alt)
+	var p := _out3(ciclo)
+	var fade := sin(ciclo * PI)
+	m._glow(c0.lerp(c1, p), larg * 0.3, Color(luz, 0.55 * fade * a))
+	m._cv.draw_circle(c0.lerp(c1, p), maxf(2.0, larg * 0.025), Color(Color.WHITE, 0.9 * fade * a))
+
+
+## "Ligar" (o menu abrindo depois do boot): continua a tela de boot, que mostra o símbolo parado no mesmo
+## lugar. Ele dá um clique de luz na diagonal, balança como um controle sendo pego e o SKYSTATION aparece.
+## it em segundos desde o começo; o chamador cuida de sumir (a).
+func ligar(c: Vector2, larg: float, it: float, a: float) -> void:
+	_carregar_palavra()
+	var k := cores(false)
+	var alt := larg / ASPECTO
+	var b := maxf(it - 0.35, 0.0)
+	var amort := exp(-b * 2.0)
+	var giro := -0.09 * sin(b * TAU * 1.3) * amort if it > 0.35 else 0.0
+	var pulo := 1.0 + 0.07 * _sat(1.0 - absf(it - 0.42) / 0.12)
+	var cv: CanvasItem = m._cv
+	simbolo(c, larg * pulo, k[0], k[1], a, giro)
+	var fl := _sat(1.0 - (it - 0.35) / 0.7)
+	if it > 0.33 and fl > 0.0:
+		var c0: Vector2 = Vector2((COSTURA[0].x - 0.5) * larg, (COSTURA[0].y - 0.5) * alt)
+		var c1: Vector2 = Vector2((COSTURA[1].x - 0.5) * larg, (COSTURA[1].y - 0.5) * alt)
+		cv.draw_set_transform(c, giro, Vector2.ONE)
+		cv.draw_line(c0 * 1.15, c1 * 1.15, Color(Color.WHITE, fl * fl * a), maxf(2.0, larg * 0.012), true)
+		cv.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		m._glow(c, larg * 0.85, Color(CEU, 0.4 * fl * a))
+		var r := larg * (0.5 + 0.7 * _out3((it - 0.35) / 0.6))
+		cv.draw_arc(c, r, 0, TAU, 96, Color(CEU, 0.4 * fl * a), 2.0, true)
+	if palavra != null:
+		var rev := _out3((it - 0.8) / 0.5)
+		if rev > 0.0:
+			var pw := larg * 0.86
+			var ph := pw * palavra.get_height() / palavra.get_width()
+			var py := c.y + alt * 0.5 + alt * 0.3 + (1.0 - rev) * 10.0
+			var src := Rect2(0, 0, palavra.get_width() * rev, palavra.get_height())
+			cv.draw_texture_rect_region(palavra, Rect2(c.x - pw * 0.5, py, pw * rev, ph), src, Color(1, 1, 1, a * _sat(rev * 1.4)))
+
+
+## "Desligar" / "Reiniciar": um clique de luz na costura e as metades se soltam e somem para os lados.
+## Reiniciando, elas voltam e se encaixam de novo, em ciclo, até o sistema reiniciar.
+func desligar(c: Vector2, larg: float, it: float, a: float, reiniciar: bool = false) -> void:
+	var k := cores(false)
+	var cv: CanvasItem = m._cv
+	var ciclo := it if not reiniciar else fposmod(it, 2.2)
+	var s := _out3((ciclo - 0.35) / 0.9)                          # 0 → 1: soltando
+	if reiniciar:
+		s *= 1.0 - _out_back((ciclo - 1.4) / 0.6)                 # e volta a encaixar
+	var ae := a * (1.0 - (0.0 if reiniciar else s))
+	var gir := 0.25 * s
+	cv.draw_set_transform(c + Vector2(-larg * 0.55 * s, larg * 0.04 * s), -gir, Vector2.ONE)
+	_poligono(METADE_E, larg, Vector2.ZERO, k[0], k[1], ae)
+	cv.draw_set_transform(c + Vector2(larg * 0.55 * s, -larg * 0.04 * s), gir, Vector2.ONE)
+	_poligono(METADE_D, larg, Vector2.ZERO, k[0], k[1], ae)
+	cv.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var fl := _sat(1.0 - absf(ciclo - 0.3) / 0.3)
+	if reiniciar:
+		fl = maxf(fl, _sat(1.0 - absf(ciclo - 2.0) / 0.25))
+	if fl > 0.0:
+		var alt := larg / ASPECTO
+		var c0: Vector2 = c + Vector2((COSTURA[0].x - 0.5) * larg, (COSTURA[0].y - 0.5) * alt)
+		var c1: Vector2 = c + Vector2((COSTURA[1].x - 0.5) * larg, (COSTURA[1].y - 0.5) * alt)
+		cv.draw_line(c0, c1, Color(Color.WHITE, fl * a), maxf(2.0, larg * 0.014), true)
+		m._glow(c, larg * 0.7, Color(CEU, 0.45 * fl * a))
+
+
+## Símbolo pequeno dos avisos (no lugar do ícone), animado conforme o aviso:
+##   "marca-rumble"  controle conectado: o símbolo treme e balança como um controle vibrando
+##   "marca-nuvem"   salvo/sincronizado na nuvem: a luz corre pela diagonal
+##   "marca"         boas-vindas e avisos do sistema: o símbolo se encaixa
+func mini(tipo: String, c: Vector2, tam: float, idade: float, cor: Color, a: float) -> void:
+	var larg := tam * 1.25
+	match tipo:
+		"marca-rumble":
+			var f := exp(-idade * 2.2)
+			var giro := 0.22 * sin(idade * 24.0) * f
+			var tr := Vector2(sin(idade * 61.0), cos(idade * 53.0)) * tam * 0.06 * f
+			simbolo(c + tr, larg, cor, cor.lightened(0.35), a, giro)
+			if f > 0.15:
+				for lado in [-1.0, 1.0]:
+					var ang0 := (0.0 if lado > 0 else PI) - 0.45
+					m._cv.draw_arc(c, larg * 0.68, ang0, ang0 + 0.9, 10, Color(cor, 0.8 * f * a), 1.5, true)
+		"marca-nuvem":
+			simbolo(c, larg, cor, cor.lightened(0.35), a)
+			var alt := larg / ASPECTO
+			var p := _out3(fposmod(idade / 1.1, 1.0))
+			var c0: Vector2 = c + Vector2((COSTURA[1].x - 0.5) * larg, (COSTURA[1].y - 0.5) * alt)
+			var c1: Vector2 = c + Vector2((COSTURA[0].x - 0.5) * larg, (COSTURA[0].y - 0.5) * alt)
+			m._cv.draw_circle(c0.lerp(c1, p), maxf(1.5, larg * 0.06), Color(Color.WHITE, sin(p * PI) * a))
+		_:
+			var e := _out_back(idade / 0.45)
+			simbolo(c, larg, cor, cor.lightened(0.35), a * _sat(idade / 0.15), 0.0, 0.18 * (1.0 - e))
