@@ -417,6 +417,30 @@ for p in alacritty xterm xdotool; do
     fi
 done
 
+# 15/dez/2026: marca nova na tela de boot. O tema do Plymouth e o splash do UKI ficam dentro da imagem de
+# boot (initramfs/UKI): só quando algum arquivo mudou é que copia e recria a imagem (leva ~1 min).
+THEME=/usr/share/plymouth/themes/skystation
+BOOT_MUDOU=0
+if [ -d "$THEME" ]; then
+    for f in "$SRC"/system/plymouth/skystation/*; do
+        cmp -s "$f" "$THEME/$(basename "$f")" || BOOT_MUDOU=1
+    done
+fi
+if [ -d /usr/local/share/skystation ] && ! cmp -s "$SRC/system/splash.bmp" /usr/local/share/skystation/splash.bmp; then
+    BOOT_MUDOU=1
+fi
+if [ "$BOOT_MUDOU" = 1 ]; then
+    progresso 94 "Atualizando a tela de boot…"
+    if [ -d "$THEME" ]; then
+        install -m 644 "$SRC"/system/plymouth/skystation/* "$THEME"/
+        sed -i 's/\r$//' "$THEME"/*.plymouth "$THEME"/*.script
+    fi
+    [ -d /usr/local/share/skystation ] && install -m 644 "$SRC/system/splash.bmp" /usr/local/share/skystation/splash.bmp
+    if command -v mkinitcpio >/dev/null 2>&1 && ! timeout 600 mkinitcpio -P >/dev/null 2>&1; then
+        echo "    AVISO: não consegui recriar a imagem de boot agora; a tela de boot nova aparece na próxima atualização."
+    fi
+fi
+
 progresso 97 "Finalizando…"
 # Versão: commit do Git, commit baixado do GitHub, ou data da atualização.
 if [ -f "$SRC/.commit" ]; then
