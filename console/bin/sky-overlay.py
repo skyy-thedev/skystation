@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """SkyStation: tela do menu Home dentro do jogo (só desenha). Fase 8.1: visual no padrão do launcher.
 
-Como no PS3, apertar Home no meio do jogo abre a barra cruzada por cima da imagem congelada:
+13.58: o desenho segue o estilo escolhido em Temas (~/.config/skystation/estilo). Névoa, Cinema, Mosaico,
+Neon, Terminal e Holo abrem uma janela no design do tema (classe Janela, mais abaixo); o Clássico (PS3)
+continua com a barra cruzada descrita a seguir. SKY_OVERLAY_XMB=1 força a barra cruzada.
+
+No tema Clássico, como no PS3, apertar Home no meio do jogo abre a barra cruzada por cima da imagem congelada:
 categorias na horizontal (Jogo, Troféus, Notificações, Amigos, Ajustes, Energia) e itens na
 vertical. Tudo é desenhado com antialiasing: ícones, cantos e brilhos são feitos em tamanho
 4x e reduzidos (supersampling) e ficam guardados em cache, então o custo por quadro é baixo.
@@ -475,6 +479,700 @@ def desenhar_teclado(screen, kb, W, H, s, accent, dark, F):
         y += kh + gap
 
 
+def dicas(kb, cats, sc, items, si):
+    """Os botões do rodapé para o que está em foco (os mesmos nos dois desenhos)."""
+    sel_kind = items[si].get("kind", "acao") if items else ""
+    sel_acao = items[si].get("acao", "") if items else ""
+    if kb:
+        return [("✕", "Tecla"), ("□", "Apagar"), ("△", "Símbolos"), ("L2", "Maiúsc."), ("R1", "Espaço"),
+                ("R2", "Enviar"), ("○", "Cancelar")]
+    if sel_acao == "amigo":
+        return [("◀ ▶", "Categorias"), ("A", "Conversar"), ("B", "Voltar ao jogo")]
+    if cats[sc].get("id") == "amigos" and sel_acao in ("voltar_amigos", "escrever", "rapida", "convidar", "nada"):
+        return [("A", "Escrever" if sel_acao == "escrever" else "Confirmar"), ("B", "Voltar aos amigos")]
+    if sel_kind == "slider":
+        return [("◀ ▶", "Ajustar"), ("L1 R1", "Categorias"), ("B", "Voltar ao jogo")]
+    return [("◀ ▶", "Categorias"), ("A", "Apagar" if sel_kind == "notif" else "Confirmar"), ("B", "Voltar ao jogo")]
+
+
+def desenhar_aviso(screen, msg, msg_t, now, W, H, s, accent, f_item):
+    if msg and now - msg_t < 2.5:
+        fade = min(1.0, (2.5 - (now - msg_t)) / 0.3)
+        surf = render(f_item, msg, WHITE)
+        bw_, bh_ = surf.get_width() + int(56 * s), surf.get_height() + int(24 * s)
+        box = rrect(bw_, bh_, bh_ // 2, (0, 0, 0), 170, (*accent, 140), 1).copy()
+        box.set_alpha(int(255 * fade))
+        bxp, byp = (W - bw_) // 2, H - int(130 * s)
+        screen.blit(box, (bxp, byp))
+        surf = surf.copy()
+        surf.set_alpha(int(255 * fade))
+        screen.blit(surf, (bxp + int(28 * s), byp + int(12 * s)))
+
+
+# ------------------------------------------------------------------ 13.58: menu Home no design de cada tema
+# Até a 13.57 o menu Home era sempre a barra cruzada do PS3 (com as cores do "Tema" antigo), mesmo com a tela
+# inicial em Névoa, Holo, Neon… Agora ele segue o estilo escolhido em Temas (~/.config/skystation/estilo):
+#   ps3       -> a barra cruzada de sempre (o tema Clássico continua igual);
+#   os outros -> uma janela por cima do jogo, igual às janelas de Configurações/SkyNetwork daquele tema
+#                (abas de ícones com L1/R1, linhas com ícone, rodapé com os botões), cada uma com o seu toque:
+#                Névoa clara e macia, Holo com cantos chanfrados e grade, Terminal em fósforo verde com
+#                linhas de varredura, Neon com chão quadriculado e brilho, Mosaico em blocos e Cinema com o
+#                jogo congelado em tela cheia (como a pausa de um app de filmes).
+ESTILOS = ("nevoa", "cinema", "mosaico", "neon", "terminal", "holo", "ps3")
+DESTAQUE = {"cinema": "e8463c", "holo": "22d3ee", "mosaico": "c6f432", "nevoa": "0e7490", "terminal": "4ade80",
+            "neon": "ff4fd8"}
+PALETAS = {   # as mesmas cores das janelas do launcher (settings.gd, _tema)
+    "nevoa": {"claro": True, "veu": (219, 227, 237, 204), "jan": (251, 252, 253), "barra": (238, 241, 245),
+              "tinta": (16, 21, 28), "mudo": (91, 101, 115), "linha": (221, 227, 234, 255),
+              "perigo": (212, 60, 76), "ok": (31, 158, 102), "raio": 26},
+    "terminal": {"veu": (0, 5, 0, 219), "jan": (4, 11, 6), "barra": (11, 26, 14), "tinta": (184, 255, 200),
+                 "mudo": (95, 168, 112), "linha": None, "perigo": (255, 107, 94), "ok": (60, 207, 142), "raio": 0},
+    "neon": {"veu": (8, 0, 20, 184), "jan": (21, 12, 44), "barra": (33, 20, 63), "tinta": (246, 240, 255),
+             "mudo": (171, 158, 216), "linha": None, "perigo": (255, 93, 108), "ok": (60, 207, 142), "raio": 22},
+    "holo": {"veu": (0, 8, 15, 189), "jan": (7, 20, 30), "barra": (12, 33, 48), "tinta": (226, 247, 255),
+             "mudo": (126, 167, 189), "linha": None, "perigo": (255, 93, 108), "ok": (60, 207, 142), "raio": 6},
+    "mosaico": {"veu": (0, 0, 0, 158), "jan": (17, 22, 31), "barra": (26, 33, 48), "tinta": (242, 246, 255),
+                "mudo": (154, 166, 196), "linha": (255, 255, 255, 26), "perigo": (255, 93, 108), "ok": (60, 207, 142),
+                "raio": 18},
+    "cinema": {"veu": (0, 0, 0, 158), "jan": (11, 12, 15), "barra": (30, 32, 38), "tinta": (245, 245, 247),
+               "mudo": (170, 172, 182), "linha": (255, 255, 255, 26), "perigo": (255, 93, 108), "ok": (60, 207, 142),
+               "raio": 6},
+}
+PERIGO_ACOES = {"close", "poweroff", "reboot", "pad_off"}
+ICONE_ACAO_JAN = dict(ACOES_ICONE, shot_post="friends", pad_off="pad", pad_p1="pad", nada="info")
+
+
+def _hex(h, padrao):
+    try:
+        h = h.strip().lstrip("#")
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except (ValueError, AttributeError):
+        return padrao
+
+
+def _lum(c):
+    return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255
+
+
+def estilo_atual():
+    """O estilo da tela inicial e a cor de destaque, como o launcher lê (main.gd: estilo, cor)."""
+    conf = os.path.expanduser("~/.config/skystation")
+    try:
+        est = open(os.path.join(conf, "estilo")).read().strip()
+    except OSError:
+        est = "nevoa"
+    est = {"linha": "cinema"}.get(est, est)
+    if est not in ESTILOS:
+        est = "nevoa"
+    try:
+        cor = open(os.path.join(conf, "cor")).read().strip()
+    except OSError:
+        cor = ""
+    acc = _hex(cor or DESTAQUE.get(est, "4fd1ff"), (79, 209, 255))
+    if est == "terminal":
+        acc = (125, 255, 154)                     # as janelas do Terminal são sempre fósforo verde
+    if est == "nevoa" and _lum(acc) > 0.45:
+        acc = mix(acc, (0, 0, 0), 0.4)            # destaque claro some no fundo claro
+    return est, acc
+
+
+def chanfro(w, h, c, color, alpha=255, border=None, bw=0, cantos=(1, 0, 1, 0)):
+    """Caixa com cantos cortados (Holo): cantos = (sup. esq., sup. dir., inf. dir., inf. esq.)."""
+    key = ("ch", w, h, c, color, alpha, border, bw, cantos)
+    if key not in _cache:
+        S = SS
+        big = pygame.Surface((max(1, w * S), max(1, h * S)), pygame.SRCALPHA)
+        W_, H_, C = w * S, h * S, c * S
+        a, b, d, e = (C * k for k in cantos)
+        pts = [(a, 0), (W_ - b, 0), (W_, b), (W_, H_ - d), (W_ - d, H_), (e, H_), (0, H_ - e), (0, a)]
+        pygame.draw.polygon(big, (*color, alpha), pts)
+        if border and bw:
+            pygame.draw.polygon(big, border, pts, bw * S)
+        _cache[key] = pygame.transform.smoothscale(big, (max(1, w), max(1, h)))
+    return _cache[key]
+
+
+def botao_ps(kind, tam):
+    """Os símbolos do controle desenhados (a fonte pode não ter ✕ ○ △ □): círculo claro com o símbolo."""
+    key = ("ps", kind, tam)
+    if key in _cache:
+        return _cache[key]
+    S = tam * SS
+    sf = pygame.Surface((S, S), pygame.SRCALPHA)
+    c = S / 2
+    pygame.draw.circle(sf, (238, 242, 250, 255), (c, c), S / 2)
+    pygame.draw.circle(sf, (190, 198, 214, 255), (c, c), S / 2, max(1, S // 22))
+    lw = max(2, int(S * 0.12))
+    r = S * 0.24
+    if kind == "cruz":
+        cor = (63, 120, 235, 255)
+        pygame.draw.line(sf, cor, (c - r, c - r), (c + r, c + r), lw)
+        pygame.draw.line(sf, cor, (c - r, c + r), (c + r, c - r), lw)
+    elif kind == "bola":
+        pygame.draw.circle(sf, (226, 58, 82, 255), (c, c), r * 1.05, lw)
+    elif kind == "triangulo":
+        pts = [(c, c - r * 1.1), (c + r * 1.1, c + r * 0.8), (c - r * 1.1, c + r * 0.8)]
+        pygame.draw.polygon(sf, (36, 168, 120, 255), pts, lw)
+    else:
+        pygame.draw.rect(sf, (214, 84, 170, 255), (c - r, c - r, 2 * r, 2 * r), lw)
+    _cache[key] = pygame.transform.smoothscale(sf, (tam, tam))
+    return _cache[key]
+
+
+BOTAO_DICA = {"A": "cruz", "✕": "cruz", "B": "bola", "○": "bola", "△": "triangulo", "□": "quadrado"}
+
+
+def _miniatura(shot, w, h, raio):
+    """A tela congelada do jogo, recortada no tamanho (cobre a área) e com os cantos arredondados."""
+    try:
+        img = pygame.image.load(shot).convert()
+    except (pygame.error, FileNotFoundError, TypeError):
+        return None
+    iw, ih = img.get_size()
+    k = max(w / iw, h / ih)
+    img = pygame.transform.smoothscale(img, (max(1, int(iw * k)), max(1, int(ih * k))))
+    sf = pygame.Surface((w, h), pygame.SRCALPHA)
+    sf.blit(img, ((w - img.get_width()) // 2, (h - img.get_height()) // 2))
+    if raio > 0:
+        mask = pygame.Surface((w, h), pygame.SRCALPHA)
+        mask.blit(rrect(w, h, raio, (255, 255, 255)), (0, 0))
+        sf.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+    return sf
+
+
+class Janela:
+    """Desenha o menu Home como uma janela do tema (todos os estilos menos o Clássico PS3)."""
+
+    def __init__(self, estilo, acc, W, H, s, F, shot, title):
+        self.est, self.acc, self.W, self.H, self.s, self.F = estilo, acc, W, H, s, F
+        p = dict(PALETAS.get(estilo, PALETAS["mosaico"]))
+        p["linha"] = p["linha"] or (*acc, 95)
+        self.p = p
+        self.claro = p.get("claro", False)
+        self.sobre_acc = (255, 255, 255) if _lum(acc) < 0.5 else (11, 15, 22)
+        self.title, self.shot = title, shot
+        self.mono = estilo == "terminal"
+        S = int
+        self.r = S(p["raio"] * s)
+        if self.mono:
+            nomes = "dejavusansmono,liberationmono,notosansmono,monospace"
+            F = lambda px, b=False: pygame.font.SysFont(nomes, max(10, int(px * 0.92 * s)), bold=b)  # noqa: E731
+            self.F = F
+        self.f_tit, self.f_sub, self.f_item, self.f_item_on = F(26, True), F(15), F(19), F(19, True)
+        self.f_small, self.f_tag, self.f_hint, self.f_big = F(14), F(12, True), F(15), F(30, True)
+        self.f_hora = F(34, True)
+        self.bg = self._fundo()
+        m = int(48 * s)
+        if estilo == "cinema":
+            self.J = pygame.Rect(0, 0, W, H)
+        else:
+            self.J = pygame.Rect(m, int(36 * s), W - 2 * m, H - int(72 * s))
+        self.janela = self._moldura() if estilo != "cinema" else None
+        lado = int(300 * s) if estilo != "mosaico" else int(330 * s)
+        self.lado = lado
+        self.mini = None
+        if shot and os.path.exists(shot):
+            self.mini = _miniatura(shot, lado - int(40 * s), int((lado - int(40 * s)) * 9 / 16), max(0, self.r - int(6 * s)))
+        self.rolagem = 0.0
+
+    # ---------------------------------------------------------------- fundo e moldura (uma vez só)
+    def _fundo(self):
+        W, H, s, p, acc = self.W, self.H, self.s, self.p, self.acc
+        surf = pygame.Surface((W, H))
+        ok = False
+        try:
+            if self.shot and os.path.exists(self.shot):
+                img = pygame.transform.smoothscale(pygame.image.load(self.shot).convert(), (W, H))
+                surf = img if self.est == "cinema" else blur(img, 10)
+                ok = True
+        except pygame.error:
+            pass
+        if not ok:
+            for y in range(H):
+                surf.fill(mix(p["jan"], p["barra"], y / max(1, H - 1)), (0, y, W, 1))
+        if self.est == "cinema":
+            # a pausa de um app de filmes: o jogo inteiro, escurecido da esquerda e de baixo
+            veu = pygame.Surface((W, H), pygame.SRCALPHA)
+            for x in range(0, W, 2):
+                k = max(0.0, 1 - x / (W * 0.72))
+                veu.fill((*p["jan"], int(255 * min(1.0, 0.30 + 0.70 * k ** 0.8))), (x, 0, 2, H))
+            surf.blit(veu, (0, 0))
+            baixo = pygame.Surface((W, H), pygame.SRCALPHA)
+            for y in range(H // 2, H):
+                k = (y - H / 2) / (H / 2)
+                baixo.fill((*p["jan"], int(230 * k ** 1.6)), (0, y, W, 1))
+            surf.blit(baixo, (0, 0))
+            cima = pygame.Surface((W, int(H * 0.22)), pygame.SRCALPHA)   # o cabeçalho sempre legível
+            for y in range(cima.get_height()):
+                cima.fill((*p["jan"], int(220 * (1 - y / cima.get_height()) ** 1.4)), (0, y, W, 1))
+            surf.blit(cima, (0, 0))
+            return surf
+        veu = pygame.Surface((W, H), pygame.SRCALPHA)
+        veu.fill(p["veu"] if ok else (*p["veu"][:3], 255))
+        surf.blit(veu, (0, 0))
+        if self.est == "neon":   # chão quadriculado do Neon, com o horizonte brilhando
+            chao = pygame.Surface((W, H), pygame.SRCALPHA)
+            hz = int(H * 0.58)
+            for i in range(-16, 17):
+                pygame.draw.line(chao, (*acc, 70), (W / 2 + i * W * 0.03, hz), (W / 2 + i * W * 0.22, H), 1)
+            y, d = hz, 6 * s
+            while y < H:
+                pygame.draw.line(chao, (*acc, 60), (0, int(y)), (W, int(y)), 1)
+                d *= 1.25
+                y += d
+            pygame.draw.line(chao, (*acc, 150), (0, hz), (W, hz), 2)
+            surf.blit(blur(chao.copy(), 4), (0, 0))
+            surf.blit(chao, (0, 0))
+        elif self.est == "holo":  # grade técnica bem fraca
+            grade = pygame.Surface((W, H), pygame.SRCALPHA)
+            passo = int(40 * s)
+            for x in range(0, W, passo):
+                pygame.draw.line(grade, (*acc, 16), (x, 0), (x, H))
+            for y in range(0, H, passo):
+                pygame.draw.line(grade, (*acc, 16), (0, y), (W, y))
+            surf.blit(grade, (0, 0))
+        return surf
+
+    def _moldura(self):
+        J, s, p, acc = self.J, self.s, self.p, self.acc
+        sf = pygame.Surface((self.W, self.H), pygame.SRCALPHA)
+        w, h = J.size
+        if self.est == "holo":
+            c = int(22 * s)
+            sf.blit(chanfro(w, h, c, (0, 0, 0), 110), (J.x, J.y + int(14 * s)))
+            sf.blit(chanfro(w, h, c, p["jan"], 246, (*acc, 120), 1), J.topleft)
+            pygame.draw.line(sf, (*acc, 200), (J.x + c + int(20 * s), J.y + 1), (J.right - int(40 * s), J.y + 1), 2)
+            return sf
+        if self.est == "neon":   # contorno com brilho, como as capas do carrossel
+            brilho = pygame.Surface((self.W, self.H), pygame.SRCALPHA)
+            brilho.blit(rrect(w, h, self.r, (0, 0, 0), 0, (*acc, 200), max(2, int(3 * s))), J.topleft)
+            sf.blit(blur(brilho, 6), (0, 0))
+        sombra = (0, 0, 0, 26) if self.claro else (0, 0, 0, 102)
+        sf.blit(rrect(w, h, self.r + int(8 * s), sombra[:3], sombra[3]), (J.x, J.y + int(18 * s)))
+        lin = p["linha"]
+        sf.blit(rrect(w, h, self.r, p["jan"], 255, lin if len(lin) == 4 else (*lin, 255), 1), J.topleft)
+        if not self.claro and self.r > 0 and self.est != "terminal":
+            pygame.draw.line(sf, (*acc, 140), (J.x + self.r + int(20 * s), J.y + 1), (J.right - self.r - int(20 * s), J.y + 1), 2)
+        return sf
+
+    # ---------------------------------------------------------------- pedaços
+    def _t(self, screen, font, txt, cor, pos, alpha=255):
+        sf = render(font, txt, cor)
+        if alpha < 255:
+            sf = sf.copy()
+            sf.set_alpha(alpha)
+        screen.blit(sf, pos)
+        return sf
+
+    def _caixa(self, screen, rect, cor, alpha=255, borda=None, bw=0, raio=None):
+        raio = self.r if raio is None else raio
+        if self.est == "holo":
+            screen.blit(chanfro(rect.w, rect.h, max(4, int(10 * self.s)), cor, alpha, borda, bw), rect.topleft)
+        else:
+            screen.blit(rrect(rect.w, rect.h, raio, cor, alpha, borda, bw), rect.topleft)
+
+    def _tint(self, k):
+        """Fundo do item em foco: a cor de destaque misturada com a janela."""
+        return mix(self.p["jan"], self.acc, k)
+
+    def _abas(self, screen, cats, sc, y, xd):
+        """L1 [ícones das categorias, a atual com o nome] R1, alinhados à direita até xd. Devolve a largura."""
+        s, p, acc = self.s, self.p, self.acc
+        ic = int(28 * s)
+        gap = int(14 * s)
+        pill_h = int(46 * s)
+        partes = []
+        for k, c in enumerate(cats):
+            if k == sc:
+                lbl = render(self.f_item_on, c["title"], acc if not self.claro else acc)
+                partes.append(("on", c, lbl, ic + int(10 * s) + lbl.get_width() + int(36 * s)))
+            else:
+                partes.append(("off", c, None, ic + int(16 * s)))
+        l1 = render(self.f_tag, "L1", p["mudo"])
+        larg_tecla = max(int(40 * s), l1.get_width() + int(18 * s))
+        total = sum(w for *_, w in partes) + gap * (len(partes) - 1) + 2 * (larg_tecla + gap)
+        x = xd - total
+        x0 = x
+
+        def tecla(txt):
+            nonlocal x
+            t_ = render(self.f_tag, txt, p["mudo"])
+            r_ = pygame.Rect(x, y - int(18 * s), larg_tecla, int(36 * s))
+            self._caixa(screen, r_, p["jan"], 255, (*p["mudo"], 120), 1, raio=min(self.r, int(9 * s)))
+            screen.blit(t_, (r_.centerx - t_.get_width() // 2, r_.centery - t_.get_height() // 2))
+            x += larg_tecla + gap
+
+        tecla("L1")
+        for modo, c, lbl, w in partes:
+            if modo == "on":
+                r_ = pygame.Rect(x, y - pill_h // 2, w, pill_h)
+                self._caixa(screen, r_, self._tint(0.16 if not self.claro else 0.12), 255,
+                            raio=pill_h // 2 if self.r >= int(14 * s) else self.r)
+                screen.blit(icon(c.get("icon", "pad"), ic, acc), (x + int(16 * s), y - ic // 2))
+                screen.blit(lbl, (x + int(16 * s) + ic + int(10 * s), y - lbl.get_height() // 2))
+            else:
+                screen.blit(icon(c.get("icon", "pad"), ic, p["mudo"]), (x + int(8 * s), y - ic // 2))
+            x += w + gap
+        tecla("R1")
+        return xd - x0
+
+    def _dicas(self, screen, hints, y):
+        s, p = self.s, self.p
+        x = self.J.right - int(40 * s)
+        tam = int(30 * s)
+        for k, label in reversed(hints):
+            lt = render(self.f_hint, label, p["tinta"])
+            x -= lt.get_width()
+            screen.blit(lt, (x, y - lt.get_height() // 2))
+            x -= int(10 * s)
+            if k in BOTAO_DICA:
+                b = botao_ps(BOTAO_DICA[k], tam)
+                x -= tam
+                screen.blit(b, (x, y - tam // 2))
+            else:
+                ks = render(self.f_tag, k, p["mudo"])
+                pw = max(int(30 * s), ks.get_width() + int(16 * s))
+                x -= pw
+                self._caixa(screen, pygame.Rect(x, y - int(14 * s), pw, int(28 * s)), p["barra"], 255,
+                            (*p["mudo"], 90), 1, raio=min(self.r, int(8 * s)))
+                screen.blit(ks, (x + (pw - ks.get_width()) // 2, y - ks.get_height() // 2))
+            x -= int(30 * s)
+
+    def _chip(self, screen, rect, kind, valor, rotulo, alerta=False):
+        s, p = self.s, self.p
+        self._caixa(screen, rect, p["jan"] if self.est != "mosaico" else p["barra"], 255, p["linha"], 1,
+                    raio=min(self.r, int(14 * s)))
+        cor = WARN if alerta else self.acc
+        ic = icon(kind, int(26 * s), cor)
+        screen.blit(ic, (rect.x + int(12 * s), rect.centery - ic.get_height() // 2))
+        tx = rect.x + int(48 * s)
+        v = render(self.f_item_on, valor, WARN if alerta else p["tinta"])
+        screen.blit(v, (tx, rect.centery - v.get_height() // 2))
+        rt = render(self.f_small, fit(self.f_small, rotulo, rect.right - tx - v.get_width() - int(26 * s)), p["mudo"])
+        screen.blit(rt, (rect.right - int(14 * s) - rt.get_width(), rect.centery - rt.get_height() // 2))
+
+    def _cartao(self, screen, area, info):
+        """O cartão da esquerda: o jogo congelado, o título, a hora e os chips (bateria, controles, temperatura)."""
+        s, p, acc = self.s, self.p, self.acc
+        if self.est != "mosaico":
+            self._caixa(screen, area, p["barra"], 255 if not self.claro else 255)
+        pad = int(20 * s)
+        x, y = area.x + pad, area.y + pad
+        larg = area.w - 2 * pad
+        if self.mini is not None:
+            if self.est == "mosaico":
+                self._caixa(screen, pygame.Rect(area.x, area.y, area.w, self.mini.get_height() + 2 * pad), p["barra"])
+            screen.blit(self.mini, (x, y))
+            mh = self.mini.get_height()
+            if self.est == "holo":
+                for cx, cy, dx, dy in ((x, y, 1, 1), (x + larg, y, -1, 1), (x, y + mh, 1, -1), (x + larg, y + mh, -1, -1)):
+                    L = int(16 * s)
+                    pygame.draw.line(screen, acc, (cx, cy), (cx + dx * L, cy), 2)
+                    pygame.draw.line(screen, acc, (cx, cy), (cx, cy + dy * L), 2)
+            y += mh + int(18 * s) + (pad if self.est == "mosaico" else 0)
+        tag = "> EM JOGO" if self.mono else ("[ EM JOGO ]" if self.est == "holo" else "EM JOGO")
+        if not self.title:
+            tag = "SKYSTATION"
+        tg = render(self.f_tag, tag, acc)
+        screen.blit(tg, (x, y))
+        y += tg.get_height() + int(4 * s)
+        for linha in quebrar(self.f_item_on, self.title or "Menu do sistema", larg)[:2]:
+            screen.blit(render(self.f_item_on, linha, p["tinta"]), (x, y))
+            y += self.f_item_on.get_linesize()
+        y += int(10 * s)
+        lt = time.localtime()
+        dias = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+        meses = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+        hr = render(self.f_hora, info.get("hora", time.strftime("%H:%M")), p["tinta"])
+        screen.blit(hr, (x, y))
+        dt = render(self.f_small, f"{dias[lt.tm_wday]}, {lt.tm_mday} de {meses[lt.tm_mon - 1]}", p["mudo"])
+        screen.blit(dt, (x + hr.get_width() + int(12 * s), y + hr.get_height() - dt.get_height() - int(4 * s)))
+        y += hr.get_height() + int(14 * s)
+        chips = []
+        if "bateria" in info:
+            cap, chg = info["bateria"]
+            chips.append(("battery", f"{cap}%", "carregando" if chg else "bateria", cap <= 15 and not chg))
+        for k, (cap, chg) in enumerate(info.get("controles", [])):
+            chips.append(("pad", f"{cap}%", f"controle {k + 1}" + (" ⚡" if chg else ""), cap <= 15 and not chg))
+        if "temp" in info:
+            chips.append(("thermo", f"{info['temp']}°C", "temperatura", info["temp"] >= 85))
+        ch = int(48 * s)
+        chips = chips[:4]
+        cabe = max(0, (area.bottom - int(8 * s) - y + int(8 * s)) // (ch + int(8 * s)))
+        if len(chips) > cabe:   # não cabem um embaixo do outro: blocos lado a lado, só com o valor
+            cw = (larg - int(8 * s)) // 2
+            for i, (kind, v, rot, al) in enumerate(chips[:2 * max(1, cabe)]):
+                r_ = pygame.Rect(x + (i % 2) * (cw + int(8 * s)), y + (i // 2) * (ch + int(8 * s)), cw, ch)
+                if r_.bottom > area.bottom:
+                    break
+                self._chip(screen, r_, kind, v, "", al)
+            return
+        for i, (kind, v, rot, al) in enumerate(chips):
+            self._chip(screen, pygame.Rect(x, y + i * (ch + int(8 * s)), larg, ch), kind, v, rot, al)
+
+    def _linhas(self, screen, area, items, si, cam_y, vol, muted, bri):
+        """A lista da categoria: ícone numa caixinha, título e subtítulo; o item em foco ganha fundo e barra."""
+        s, p, acc = self.s, self.p, self.acc
+        hh = int((58 if self.est == "cinema" else 66) * s)
+        cabe = max(1, area.h // hh)
+        alvo = max(0, min(si - cabe // 2, len(items) - cabe))
+        self.rolagem = alvo if abs(self.rolagem - alvo) < 0.01 else self.rolagem + (alvo - self.rolagem) * 0.35
+        clip = screen.get_clip()
+        screen.set_clip(area)
+        for i, it in enumerate(items):
+            top = area.y + int((i - self.rolagem) * hh)
+            if top + hh < area.y or top > area.bottom:
+                continue
+            on = i == si
+            kind = it.get("kind", "acao")
+            acao = it.get("acao", "")
+            perigo = acao in PERIGO_ACOES
+            row = pygame.Rect(area.x, top + int(3 * s), area.w, hh - int(6 * s))
+            if on:
+                self._caixa(screen, row, self._tint(0.20 if not self.claro else 0.10), 255, raio=min(self.r, int(16 * s)))
+                if self.est == "terminal":
+                    pygame.draw.rect(screen, acc, row, 1)
+                pygame.draw.rect(screen, acc, (row.x - int(1 * s), row.y + int(12 * s), max(3, int(4 * s)), row.h - int(24 * s)),
+                                 border_radius=2)
+            # ícone numa caixinha
+            bx = pygame.Rect(row.x + int(22 * s), row.centery - int(21 * s), int(42 * s), int(42 * s))
+            fundo_ic = mix(p["jan"], p["perigo"], 0.16) if perigo else (p["barra"] if not on else self._tint(0.32 if not self.claro else 0.18))
+            self._caixa(screen, bx, fundo_ic, 255, raio=min(self.r, int(10 * s)))
+            cor_ic = p["perigo"] if perigo else acc
+            if kind == "trofeu":
+                cor_ic = NIVEIS.get(it.get("nivel", ""), p["mudo"]) if it.get("ganho") else p["mudo"]
+                ic = icon("trophy" if it.get("ganho") else "lock", int(26 * s), cor_ic)
+            elif kind == "notif":
+                ic = icon(it.get("icone", "info"), int(24 * s), cor_ic)
+            elif kind == "info":
+                ic = icon("info", int(22 * s), p["mudo"])
+            elif it.get("avatar") and avatar_img(it["avatar"], int(40 * s)) is not None:
+                ic = avatar_img(it["avatar"], int(40 * s))
+            else:
+                ic = icon(ICONE_ACAO_JAN.get(acao, "play"), int(24 * s), cor_ic)
+            screen.blit(ic, (bx.centerx - ic.get_width() // 2, bx.centery - ic.get_height() // 2))
+            tx = bx.right + int(18 * s)
+            font = self.f_item_on if on else self.f_item
+            cor = p["perigo"] if perigo else p["tinta"]
+            if kind == "info" or (kind == "trofeu" and not it.get("ganho")):
+                cor = p["mudo"]
+            larg = row.right - tx - int(24 * s) - (int(300 * s) if kind == "slider" else 0)
+            sub = it.get("sub", "")
+            t = render(font, fit(font, it["t"], larg), cor)
+            ty = row.centery - t.get_height() // 2 - (int(10 * s) if sub else 0)
+            screen.blit(t, (tx, ty))
+            if it.get("novo"):
+                nv = render(self.f_tag, "NOVO", self.sobre_acc)
+                nx = tx + t.get_width() + int(12 * s)
+                self._caixa(screen, pygame.Rect(nx, ty + int(2 * s), nv.get_width() + int(14 * s), int(22 * s)), acc,
+                            raio=int(11 * s) if self.r else 0)
+                screen.blit(nv, (nx + int(7 * s), ty + int(2 * s) + (int(22 * s) - nv.get_height()) // 2))
+            if sub:
+                screen.blit(render(self.f_small, fit(self.f_small, sub, larg), p["mudo"]), (tx, row.centery + int(5 * s)))
+            if kind == "slider":
+                is_vol = it.get("id") == "volume"
+                val = vol if is_vol else bri
+                txt = ("mudo" if muted else f"{vol}%") if is_vol else (f"{bri}%" if bri >= 0 else "—")
+                bw_, bh_ = int(200 * s), int(8 * s)
+                sx = row.right - bw_ - int(90 * s)
+                sy = row.centery - bh_ // 2
+                self._caixa(screen, pygame.Rect(sx, sy, bw_, bh_), p["linha"][:3] if self.claro else p["barra"], 255,
+                            raio=0 if self.est == "terminal" else bh_ // 2)
+                if val > 0:
+                    fw = max(bh_, int(bw_ * val / 100))
+                    cor_b = p["mudo"] if (is_vol and muted) else acc
+                    screen.blit(rrect(fw, bh_, 0 if self.est == "terminal" else bh_ // 2, cor_b), (sx, sy))
+                    screen.blit(rrect(int(18 * s), int(18 * s), 0 if self.est == "terminal" else int(9 * s),
+                                      p["tinta"] if not self.claro else acc), (sx + fw - int(9 * s), row.centery - int(9 * s)))
+                vt = render(self.f_item_on if on else self.f_item, txt, p["tinta"])
+                screen.blit(vt, (sx + bw_ + int(20 * s), row.centery - vt.get_height() // 2))
+            elif on and kind in ("acao",) and acao not in ("nada",):
+                seta = icon("play", int(18 * s), p["mudo"])
+                screen.blit(seta, (row.right - int(36 * s), row.centery - seta.get_height() // 2))
+        screen.set_clip(clip)
+        if len(items) > cabe:   # barrinha de rolagem, como nas janelas
+            trilho = pygame.Rect(area.right + int(10 * s), area.y, max(2, int(4 * s)), area.h)
+            pygame.draw.rect(screen, mix(p["jan"], p["tinta"], 0.12), trilho, border_radius=2)
+            hb = max(int(30 * s), int(area.h * cabe / len(items)))
+            yb = area.y + int((area.h - hb) * (self.rolagem / max(1, len(items) - cabe)))
+            pygame.draw.rect(screen, mix(p["jan"], p["tinta"], 0.45), (trilho.x, yb, trilho.w, hb), border_radius=2)
+
+    def _conversa(self, screen, area, msgs):
+        s, p, acc = self.s, self.p, self.acc
+        self._caixa(screen, area, p["barra"])
+        f_msg, f_q = self.F(18), self.F(12)
+        pad = int(16 * s)
+        max_b = int(area.w * 0.8)
+        y = area.bottom - pad
+        for m in reversed(msgs):
+            linhas = quebrar(f_msg, m.get("texto", ""), max_b - 2 * pad)[:6]
+            lh = f_msg.get_linesize()
+            bw = min(max_b, max(f_msg.size(l)[0] for l in linhas) + 2 * pad)
+            bh = len(linhas) * lh + int(16 * s)
+            quando = m.get("quando", "")
+            qh = f_q.get_linesize() if quando else 0
+            if y - bh - qh - int(10 * s) < area.y + pad:
+                break
+            y -= qh
+            if m.get("sistema"):
+                bx, fundo, cor_t = area.x + (area.w - bw) // 2, None, p["mudo"]
+            elif m.get("minha"):
+                bx, fundo, cor_t = area.right - pad - bw, acc, self.sobre_acc
+            else:
+                bx, fundo, cor_t = area.x + pad, p["jan"], p["tinta"]
+            if quando:
+                q = render(f_q, quando, p["mudo"])
+                screen.blit(q, (bx + (bw - q.get_width() if m.get("minha") else 0), y))
+            y -= bh
+            if fundo:
+                self._caixa(screen, pygame.Rect(bx, y, bw, bh), fundo, raio=min(self.r, int(14 * s)))
+            for i, l in enumerate(linhas):
+                screen.blit(render(f_msg, l, cor_t), (bx + pad, y + int(8 * s) + i * lh))
+            y -= int(10 * s)
+
+    # ---------------------------------------------------------------- quadro inteiro
+    def desenhar(self, screen, cats, sc, si, cam_y, ap, vol, muted, bri, info, hints):
+        s, p, acc, J = self.s, self.p, self.acc, self.J
+        screen.blit(self.bg, (0, 0))
+        cat = cats[sc]
+        items = cat.get("items", [])
+        sobe = int(18 * s * (1 - ap))
+        if self.est == "cinema":
+            self._cinema(screen, cats, sc, si, cam_y, ap, vol, muted, bri, info, hints)
+            return
+        if self.janela is not None:
+            if ap < 1.0:
+                j = self.janela.copy()
+                j.set_alpha(int(255 * ap))
+                screen.blit(j, (0, sobe))
+            else:
+                screen.blit(self.janela, (0, 0))
+        top = J.y + sobe
+        # cabeçalho: ícone da categoria, nome e o jogo; abas à direita
+        cab_h = int(104 * s)
+        ib = pygame.Rect(J.x + int(36 * s), top + int(26 * s), int(54 * s), int(54 * s))
+        self._caixa(screen, ib, acc, raio=min(self.r, int(14 * s)))
+        ic = icon(cat.get("icon", "pad"), int(34 * s), self.sobre_acc)
+        screen.blit(ic, (ib.centerx - ic.get_width() // 2, ib.centery - ic.get_height() // 2))
+        titulo = cat["title"].upper() if self.est in ("holo", "neon") else cat["title"]
+        if self.mono:
+            titulo = "> " + titulo.lower()
+        larg_abas = self._abas(screen, cats, sc, top + int(53 * s), J.right - int(36 * s))
+        tx = ib.right + int(22 * s)
+        larg_tit = J.right - int(36 * s) - larg_abas - tx - int(24 * s)
+        self._t(screen, self.f_tit, fit(self.f_tit, titulo, larg_tit), p["tinta"], (tx, top + int(22 * s)))
+        sub = ("Em jogo: " + self.title) if self.title else "Menu do sistema"
+        self._t(screen, self.f_sub, fit(self.f_sub, sub, larg_tit), p["mudo"], (tx, top + int(58 * s)))
+        lin = p["linha"]
+        pygame.draw.line(screen, lin[:3] if self.claro else mix(p["jan"], lin[:3], lin[3] / 255),
+                         (J.x + 1, top + cab_h), (J.right - 2, top + cab_h), 1)
+        # rodapé
+        rod_h = int(76 * s)
+        yr = J.bottom + sobe - rod_h
+        pygame.draw.line(screen, lin[:3] if self.claro else mix(p["jan"], lin[:3], lin[3] / 255),
+                         (J.x + 1, yr), (J.right - 2, yr), 1)
+        self._dicas(screen, hints, yr + rod_h // 2)
+        logo = render(self.f_tag, "SKY//STATION" if self.est == "holo" else "SKY·STATION" if self.est == "neon"
+                      else "skystation" if self.est == "nevoa" else "SKYSTATION", p["mudo"])
+        screen.blit(logo, (J.x + int(40 * s), yr + rod_h // 2 - logo.get_height() // 2))
+        # corpo: cartão do jogo (ou a conversa) à esquerda e a lista à direita
+        corpo = pygame.Rect(J.x + int(36 * s), top + cab_h + int(24 * s), J.w - int(72 * s), yr - top - cab_h - int(48 * s))
+        conversa = cat.get("conversa")
+        if conversa is not None:
+            esq = pygame.Rect(corpo.x, corpo.y, int(corpo.w * 0.46), corpo.h)
+            self._conversa(screen, esq, conversa)
+        else:
+            esq = pygame.Rect(corpo.x, corpo.y, self.lado, corpo.h)
+            self._cartao(screen, esq, info)
+        lista = pygame.Rect(esq.right + int(30 * s), corpo.y, corpo.right - esq.right - int(46 * s), corpo.h)
+        self._linhas(screen, lista, items, si, cam_y, vol, muted, bri)
+        if self.est == "terminal":
+            self._varredura(screen)
+
+    def _varredura(self, screen):
+        key = ("scan", self.W, self.H)
+        if key not in _cache:
+            sf = pygame.Surface((self.W, self.H), pygame.SRCALPHA)
+            for y in range(0, self.H, 3):
+                sf.fill((0, 0, 0, 46), (0, y, self.W, 1))
+            _cache[key] = sf
+        screen.blit(_cache[key], (0, 0))
+
+    def _cinema(self, screen, cats, sc, si, cam_y, ap, vol, muted, bri, info, hints):
+        """Cinema: sem janela. O jogo congelado em tela cheia, o título grande à esquerda e a lista embaixo
+        dele; as categorias são um menu de texto no alto, como o cabeçalho do tema."""
+        s, p, acc, W, H = self.s, self.p, self.acc, self.W, self.H
+        mx = int(52 * s)
+        sobe = int(18 * s * (1 - ap))
+        logo = render(self.F(22, True), "SKYSTATION", acc)
+        screen.blit(logo, (mx, int(30 * s)))
+        # categorias em texto (a atual sublinhada na cor), Q/E nas pontas como na tela inicial
+        x = mx + logo.get_width() + int(56 * s)
+        y = int(30 * s) + logo.get_height() // 2
+
+        def tecla(txt):
+            nonlocal x
+            t_ = render(self.f_tag, txt, p["tinta"])
+            r_ = pygame.Rect(x, y - int(11 * s), max(int(26 * s), t_.get_width() + int(12 * s)), int(22 * s))
+            screen.blit(rrect(r_.w, r_.h, int(5 * s), p["barra"]), r_.topleft)
+            screen.blit(t_, (r_.centerx - t_.get_width() // 2, r_.centery - t_.get_height() // 2))
+            x += r_.w + int(18 * s)
+
+        tecla("L1")
+        for k, c in enumerate(cats):   # a categoria atual com o nome; as outras só com o ícone
+            on = k == sc
+            if on:
+                t_ = render(self.f_item_on, c["title"], p["tinta"])
+                screen.blit(t_, (x, y - t_.get_height() // 2))
+                pygame.draw.rect(screen, acc, (x, y + t_.get_height() // 2 + int(6 * s), t_.get_width(), max(2, int(3 * s))),
+                                 border_radius=2)
+                x += t_.get_width() + int(24 * s)
+            else:
+                ic = icon(c.get("icon", "pad"), int(26 * s), p["mudo"])
+                screen.blit(ic, (x, y - ic.get_height() // 2))
+                x += ic.get_width() + int(20 * s)
+        tecla("R1")
+        hr = render(self.f_item_on, info.get("hora", time.strftime("%H:%M")), p["tinta"])
+        screen.blit(hr, (W - mx - hr.get_width(), y - hr.get_height() // 2))
+        rx = W - mx - hr.get_width() - int(24 * s)
+        for cap, chg in reversed(info.get("controles", [])):
+            t_ = render(self.f_small, f"{cap}%", WARN if cap <= 15 and not chg else p["mudo"])
+            rx -= t_.get_width()
+            screen.blit(t_, (rx, y - t_.get_height() // 2))
+            ic = icon("pad", int(24 * s), p["mudo"])
+            rx -= ic.get_width() + int(4 * s)
+            screen.blit(ic, (rx, y - ic.get_height() // 2))
+            rx -= int(16 * s)
+        # o "pôster": categoria, nome do jogo grande e a linha de cima
+        cat = cats[sc]
+        yt = int(H * 0.22) + sobe
+        self._t(screen, self.f_tag, ("PAUSADO  ·  " + cat["title"]).upper() if self.title else cat["title"].upper(),
+                acc, (mx, yt))
+        yt += int(22 * s)
+        grande = self.F(44, True)
+        for linha in quebrar(grande, self.title or "Menu do sistema", int(W * 0.5))[:2]:
+            sombra = render(grande, linha, (0, 0, 0))
+            screen.blit(sombra, (mx + 2, yt + 3))
+            screen.blit(render(grande, linha, p["tinta"]), (mx, yt))
+            yt += grande.get_linesize()
+        info_l = []
+        if "temp" in info:
+            info_l.append(f"{info['temp']}°C")
+        if "bateria" in info:
+            info_l.append(f"bateria {info['bateria'][0]}%")
+        lt = time.localtime()
+        info_l.insert(0, time.strftime("%d/%m", lt))
+        self._t(screen, self.f_sub, "  ·  ".join(info_l), p["mudo"], (mx, yt + int(4 * s)))
+        lista = pygame.Rect(mx - int(22 * s), yt + int(46 * s), int(W * 0.46), H - (yt + int(46 * s)) - int(80 * s))
+        conversa = cat.get("conversa")
+        if conversa is not None:
+            self._conversa(screen, pygame.Rect(int(W * 0.52), int(H * 0.2), int(W * 0.44), int(H * 0.66)), conversa)
+        self._linhas(screen, lista, cat.get("items", []), si, cam_y, vol, muted, bri)
+        # rodapé: os botões
+        self.J = pygame.Rect(0, 0, W - int(12 * s), H)
+        self._dicas(screen, hints, H - int(40 * s))
+
+
 def main():
     title = sys.argv[1] if len(sys.argv) > 1 else ""
     shot = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -516,7 +1214,15 @@ def main():
     f_item, f_item_on, f_sub, f_small = F(22), F(23, True), F(15), F(14)
     f_clock, f_date = F(30, True), F(15)
     accent, dark, light = theme()
-    bg = make_background(shot, (W, H), dark, light, accent)
+    est, est_acc = estilo_atual()
+    jan = None
+    if est != "ps3" and os.environ.get("SKY_OVERLAY_XMB") != "1":
+        try:
+            jan = Janela(est, est_acc, W, H, s, F, shot, title)
+        except Exception as e:   # o desenho novo nunca pode deixar o jogo sem menu: cai na barra cruzada
+            print(f"sky-overlay: janela do tema {est} falhou ({e!r}); usando a barra cruzada", file=sys.stderr, flush=True)
+            jan = None
+    bg = make_background(shot, (W, H), dark, light, accent) if jan is None else None
     clock = pygame.time.Clock()
 
     cats = [{"id": "jogo", "title": "Jogo", "icon": "pad", "items": [{"t": "Voltar ao jogo", "acao": "resume"}]}]
@@ -581,6 +1287,26 @@ def main():
         if not animando:
             cam_x, cam_y = float(sc), float(si)
         sujo = False
+
+        if jan is not None:
+            items = cats[sc].get("items", [])
+            si = max(0, min(si, len(items) - 1)) if items else 0
+            try:
+                jan.desenhar(screen, cats, sc, si, cam_y, ap, vol, muted, bri, info, dicas(kb, cats, sc, items, si))
+                if kb:
+                    desenhar_teclado(screen, kb, W, H, s, est_acc, (16, 21, 28) if jan.claro else jan.p["jan"], F)
+                desenhar_aviso(screen, msg, msg_t, now, W, H, s, est_acc, f_item)
+            except Exception as e:
+                print(f"sky-overlay: janela do tema falhou ({e!r}); usando a barra cruzada", file=sys.stderr, flush=True)
+                jan, sujo = None, True
+                bg = make_background(shot, (W, H), dark, light, accent)
+                continue
+            display.blit(screen, (0, 0))
+            if tela_com_alfa:
+                display.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)
+            pygame.display.flip()
+            clock.tick(60 if animando else 30)
+            continue
 
         screen.blit(bg, (0, 0))
         mx = int(64 * s)
@@ -727,20 +1453,7 @@ def main():
                 screen.blit(vt, (bx + bw + int(18 * s), iy - vt.get_height() // 2))
 
         # ---- rodapé: botões no estilo do launcher (pílula com a tecla + ação)
-        sel_kind = items[si].get("kind", "acao") if items else ""
-        sel_acao = items[si].get("acao", "") if items else ""
-        if kb:
-            hints = [("✕", "Tecla"), ("□", "Apagar"), ("△", "Símbolos"), ("L2", "Maiúsc."), ("R1", "Espaço"),
-                     ("R2", "Enviar"), ("○", "Cancelar")]
-        elif sel_acao == "amigo":
-            hints = [("◀ ▶", "Categorias"), ("A", "Conversar"), ("B", "Voltar ao jogo")]
-        elif cats[sc].get("id") == "amigos" and sel_acao in ("voltar_amigos", "escrever", "rapida", "convidar", "nada"):
-            hints = [("A", "Escrever" if sel_acao == "escrever" else "Confirmar"), ("B", "Voltar aos amigos")]
-        elif sel_kind == "slider":
-            hints = [("◀ ▶", "Ajustar"), ("L1 R1", "Categorias"), ("B", "Voltar ao jogo")]
-        else:
-            hints = [("◀ ▶", "Categorias"), ("A", "Apagar" if sel_kind == "notif" else "Confirmar"),
-                     ("B", "Voltar ao jogo")]
+        hints = dicas(kb, cats, sc, items, si)
         x = W - mx
         yb = H - int(44 * s)
         for k, label in reversed(hints):
@@ -757,16 +1470,7 @@ def main():
         if kb:
             desenhar_teclado(screen, kb, W, H, s, accent, dark, F)
 
-        if msg and now - msg_t < 2.5:
-            fade = min(1.0, (2.5 - (now - msg_t)) / 0.3)
-            surf = render(f_item, msg, WHITE)
-            bw_, bh_ = surf.get_width() + int(56 * s), surf.get_height() + int(24 * s)
-            box = rrect(bw_, bh_, bh_ // 2, (0, 0, 0), 170, (*accent, 140), 1).copy()
-            box.set_alpha(int(255 * fade))
-            bxp, byp = (W - bw_) // 2, H - int(130 * s)
-            screen.blit(box, (bxp, byp))
-            surf.set_alpha(int(255 * fade))
-            screen.blit(surf, (bxp + int(28 * s), byp + int(12 * s)))
+        desenhar_aviso(screen, msg, msg_t, now, W, H, s, accent, f_item)
 
         display.blit(screen, (0, 0))
         if tela_com_alfa:   # garante alfa 255 em todos os pixels (janela 100% opaca para o compositor)
