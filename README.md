@@ -99,6 +99,18 @@ Na VM também valem as pastas `roms/ps1` e `roms/ps2` dentro da pasta compartilh
 **Jogo de PC antigo:** pasta em `~/skystation/games/<nome>/` com os arquivos do jogo e um
 `game.json` com `"type": "windows"` e `"exec": "sky-wine Jogo.exe"`.
 
+## Correções da 13.58 (PS3, jogos de PC e menu Home)
+
+- **PS3:** a lista acha a pasta `SKYROMS/PS3` (ou "PlayStation 3") e jogo em pasta dentro de pasta.
+  Se o RPCS3 recusar um `.iso`, a 1ª vez ele volta para a versão que abria; se ainda recusar, o `.iso`
+  vira pasta pela tela Instalando (precisa de espaço livre do tamanho do `.iso`) e passa a abrir em
+  qualquer versão.
+- **Jogos de PC (Heroic):** as pastas `/mnt/pc/steamN` e `epicN` têm nome fixo de um boot para outro
+  (`/var/lib/skystation/pc-pontos.tsv`). Antes de cada jogo, o caminho que mudou e o Proton que sumiu
+  são consertados na config do Heroic. `sky-pc diag` mostra se cada pasta e o Proton existem.
+- **Menu Home:** segue o tema escolhido (janela no design de Névoa, Cinema, Mosaico, Neon, Terminal
+  ou Holo; o Clássico continua com a barra cruzada).
+
 ## Versão DEMO para pendrive de 4 ou 8 GB (13.57)
 
 Para um amigo testar o SkyStation no PC dele com um pendrive pequeno. Gerada a partir do SkyStation
