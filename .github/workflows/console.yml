@@ -52,6 +52,12 @@ jobs:
         run: /usr/bin/python3 console/tests/teste-security.py
       - name: Benchmarks (jogos e sistema)
         run: /usr/bin/python3 console/tests/teste-bench.py
+      - name: Emulador que não abre jogo volta para a versão boa (skystation-emuladores recusar)
+        run: /usr/bin/python3 console/tests/teste-emuladores.py
+      - name: Jogos de PS3 achados como no menu (pasta PS3/PlayStation 3, pasta dentro de pasta)
+        run: /usr/bin/python3 console/tests/teste-ps3-lista.py
+      - name: Jogos de PC que mudaram de lugar e Proton que sumiu (Heroic)
+        run: /usr/bin/python3 console/tests/teste-pc-heroic.py
       - name: Limite térmico suave (skystation-potencia)
         run: /usr/bin/python3 console/tests/teste-potencia.py
       - name: Som no alto-falante do controle (sky-controle-som)
@@ -81,6 +87,36 @@ jobs:
               assert p.wait(30) == 0, nome
               assert os.path.getsize(f"imagens/{nome}.png") > 20000, f"{nome}: imagem vazia"
               print("ok", nome)
+          PY
+      - name: Menu Home no design de cada tema (13.58)
+        run: |
+          mkdir -p imagens
+          /usr/bin/python3 - <<'PY'
+          import json, os, subprocess, sys, tempfile, time
+          cats = [{"id": "jogo", "title": "Jogo", "icon": "pad", "items": [
+                      {"t": "Voltar ao jogo", "acao": "resume"}, {"t": "Salvar estado", "acao": "save"},
+                      {"t": "Fechar jogo", "acao": "close", "sub": "O que não foi salvo no jogo será perdido"}]},
+                  {"id": "trofeus", "title": "Troféus", "icon": "trophy", "items": [
+                      {"t": "Maratonista", "kind": "trofeu", "ganho": True, "nivel": "ouro", "novo": True}]},
+                  {"id": "ajustes", "title": "Ajustes", "icon": "gear", "items": [
+                      {"t": "Volume", "kind": "slider", "id": "volume", "acao": "volume"}]},
+                  {"id": "energia", "title": "Energia", "icon": "power", "items": [{"t": "Desligar o console", "acao": "poweroff"}]}]
+          for est in ("nevoa", "cinema", "mosaico", "neon", "terminal", "holo", "ps3"):
+              casa = tempfile.mkdtemp()
+              os.makedirs(casa + "/.config/skystation")
+              open(casa + "/.config/skystation/estilo", "w").write(est)
+              env = dict(os.environ, HOME=casa, SDL_VIDEODRIVER="dummy", SKY_OVERLAY_PNG=f"imagens/home-{est}.png")
+              p = subprocess.Popen([sys.executable, "console/bin/sky-overlay.py", "inFamous", ""], stdin=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, env=env)
+              for c in ["cats " + json.dumps(cats, ensure_ascii=False), "sel 0 0", "vol 70 0",
+                        "info " + json.dumps({"hora": "21:47", "controles": [[80, False]], "temp": 71})]:
+                  p.stdin.write(c + "\n")
+              p.stdin.flush(); time.sleep(2); p.stdin.write("quit\n"); p.stdin.close()
+              assert p.wait(30) == 0, est
+              err = p.stderr.read()
+              assert "falhou" not in err, f"{est}: {err}"
+              assert os.path.getsize(f"imagens/home-{est}.png") > 20000, f"{est}: imagem vazia"
+              print("ok", est)
           PY
       - name: Avisos por cima do jogo (sky-toast num X11 virtual)
         run: |

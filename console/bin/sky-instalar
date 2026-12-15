@@ -341,10 +341,26 @@ def extrair_iso(iso, destino, progresso):
     return feito
 
 
+# 13.58: além da lista fixa, os jogos que o RPCS3 recusou pelo .iso mesmo depois de voltar de versão (o sky-emu
+# anota o código do jogo aqui). Como pasta (PS3_GAME/…) qualquer versão do RPCS3 abre.
+ISO_PARA_PASTA_ARQ = os.path.join(HOME, ".config/skystation/ps3-iso-pasta")
+
+
+def _iso_para_pasta():
+    try:
+        with open(ISO_PARA_PASTA_ARQ) as f:
+            extra = {l.strip().upper() for l in f if l.strip() and not l.startswith("#")}
+    except OSError:
+        extra = set()
+    return ISO_PARA_PASTA | extra
+
+
 def iso_vira_pasta(arq, sis):
-    return (sis == "ps3" and arq.lower().endswith(".iso")
-            and not os.path.isdir(os.path.join(os.path.splitext(arq)[0], "PS3_GAME"))
-            and _ps3_id(arq) in ISO_PARA_PASTA)
+    if not (sis == "ps3" and arq.lower().endswith(".iso")
+            and not os.path.isdir(os.path.join(os.path.splitext(arq)[0], "PS3_GAME"))):
+        return False
+    lista = _iso_para_pasta()
+    return _ps3_id(arq) in lista or os.path.basename(arq).upper() in lista
 
 
 def procurar(com_falhas=False):

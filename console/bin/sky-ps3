@@ -138,9 +138,53 @@ def clean(t):
     return re.sub(r"\s+", " ", t.replace("\n", " ")).strip()
 
 
+# 13.58: o menu acha as pastas de sistema sem ligar para maiúsculas e pelo apelido (SKYROMS/PS3,
+# "PlayStation 3"), mas o sky-ps3 só olhava ".../ps3" exato: no HD do Windows (NTFS diferencia maiúsculas
+# no Linux) uma pasta "PS3" deixava a lista de PS3 vazia. Agora procura do mesmo jeito que o menu.
+NOMES_PS3 = {"ps3", "playstation 3", "playstation3", "sony playstation 3"}
+
+
+def bases():
+    """[(pasta, onde)]: as de BASES e, ao lado de cada uma, as irmãs com outro jeito de escrever "ps3"."""
+    res, vistas = [], set()
+    for base, onde in BASES:
+        mae = os.path.dirname(base.rstrip("/"))
+        cands = [base]
+        try:
+            cands += [os.path.join(mae, n) for n in sorted(os.listdir(mae)) if n.lower().strip() in NOMES_PS3]
+        except OSError:
+            pass
+        for c in cands:
+            try:
+                real = os.path.realpath(c)
+            except OSError:
+                continue
+            if real in vistas or not os.path.isdir(c):
+                continue
+            vistas.add(real)
+            res.append((c, onde))
+    return res
+
+
+def ps3_dentro(path, nivel=2):
+    """13.58: a pasta do jogo veio com uma pasta a mais por fora (o 7-Zip/WinRAR extrai como
+    "Jogo/Jogo/PS3_GAME" ou "Jogo/BLUS30xxx/PS3_GAME"): devolve a pasta que tem o PS3_GAME, ou ""."""
+    try:
+        subs = [n for n in os.listdir(path) if not n.startswith(".") and os.path.isdir(os.path.join(path, n))]
+    except OSError:
+        return ""
+    for n in sorted(subs, key=str.lower):
+        p = os.path.join(path, n)
+        if os.path.isfile(os.path.join(p, "PS3_GAME", "PARAM.SFO")):
+            return p
+    if nivel > 1 and len(subs) == 1:
+        return ps3_dentro(os.path.join(path, subs[0]), nivel - 1)
+    return ""
+
+
 def listar():
     jogos, vistos = [], set()
-    for base, onde in BASES + [(os.path.join(RP, "dev_hdd0/game"), "rpcs3")]:
+    for base, onde in bases() + [(os.path.join(RP, "dev_hdd0/game"), "rpcs3")]:
         try:
             names = sorted(os.listdir(base), key=str.lower)
         except OSError:
@@ -159,6 +203,10 @@ def listar():
                 if len(isos) == 1:
                     path = os.path.join(path, isos[0])
                     info = game_info(path)
+                elif not isos:
+                    dentro = ps3_dentro(path)
+                    if dentro:
+                        path, info = dentro, game_info(dentro)
             if not info or (onde == "rpcs3" and info.get("categoria") != "HG"):
                 continue
             key = info["id"] or n.lower()
