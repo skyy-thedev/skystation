@@ -640,6 +640,16 @@ def _miniatura(shot, w, h, raio):
     return sf
 
 
+def _tela_congelada(shot, W, H):
+    """A tela do jogo pausado, do tamanho da tela (primeiro quadro do menu, sem piscar preto)."""
+    try:
+        if shot and os.path.exists(shot):
+            return pygame.transform.smoothscale(pygame.image.load(shot).convert(), (W, H))
+    except pygame.error:
+        pass
+    return None
+
+
 class Janela:
     """Desenha o menu Home como uma janela do tema (todos os estilos menos o Clássico PS3)."""
 
@@ -662,6 +672,7 @@ class Janela:
         self.f_small, self.f_tag, self.f_hint, self.f_big = F(14), F(12, True), F(15), F(30, True)
         self.f_hora = F(34, True)
         self.bg = self._fundo()
+        self.cru = _tela_congelada(shot, W, H)   # 17/dez: o desfoque entra aos poucos sobre a tela do jogo
         m = int(48 * s)
         if estilo == "cinema":
             self.J = pygame.Rect(0, 0, W, H)
@@ -1033,7 +1044,13 @@ class Janela:
     # ---------------------------------------------------------------- quadro inteiro
     def desenhar(self, screen, cats, sc, si, cam_y, ap, vol, muted, bri, info, hints):
         s, p, acc, J = self.s, self.p, self.acc, self.J
-        screen.blit(self.bg, (0, 0))
+        if ap < 1.0 and self.cru is not None:
+            screen.blit(self.cru, (0, 0))
+            self.bg.set_alpha(int(255 * ap))
+            screen.blit(self.bg, (0, 0))
+            self.bg.set_alpha(None)
+        else:
+            screen.blit(self.bg, (0, 0))
         cat = cats[sc]
         items = cat.get("items", [])
         sobe = int(18 * s * (1 - ap))
@@ -1173,6 +1190,9 @@ class Janela:
         self._dicas(screen, hints, H - int(40 * s))
 
 
+ENTRADA = 0.32   # segundos do menu Home entrando (desfoque + janela subindo)
+
+
 def main():
     title = sys.argv[1] if len(sys.argv) > 1 else ""
     shot = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -1199,6 +1219,14 @@ def main():
         except Exception as e:
             print(f"sky-overlay: não consegui marcar o overlay: {e!r}", file=sys.stderr, flush=True)
     W, H = display.get_size()
+    # 17/dez: o primeiro quadro é a própria tela do jogo congelado, desenhada antes de carregar fontes, tema e
+    # desfoque (que levam um instante). Assim apertar Home nunca mostra tela preta: o menu entra por cima dela.
+    primeira = _tela_congelada(shot, W, H)
+    if primeira is not None:
+        display.blit(primeira, (0, 0))
+        if bool(display.get_masks()[3]) or bool(display.get_flags() & pygame.SRCALPHA):
+            display.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)
+        pygame.display.flip()
     # 8.1.1: no Wayland (cage) a tela do SDL tem canal alfa e o compositor RESPEITA esse alfa. Desenhando
     # direto nela, o texto e os brilhos viravam caixas (o alfa da tela caía para 0 em volta deles). Agora
     # tudo é desenhado numa tela de trabalho SEM alfa (24 bits) e copiado inteiro no fim de cada quadro.
@@ -1274,7 +1302,7 @@ def main():
         last = now
         cam_x = ease(cam_x, sc, dt)
         cam_y = ease(cam_y, si, dt)
-        appear = min(1.0, (now - t0) / 0.25)
+        appear = min(1.0, (now - t0) / ENTRADA)
         ap = 1 - (1 - appear) ** 3
         # 8.1.3: só redesenha quando algo muda (animação, comando, aviso, minuto). Parado, não gasta nada.
         if time.strftime("%H:%M") != minuto:

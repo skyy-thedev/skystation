@@ -200,6 +200,9 @@ func _capa(it: Dictionary, r: Rect2, a: float, fundo_acao: Color = Color(0, 0, 0
 	# capa do jogo; sem capa, a caixa gerada do main.gd; ação (Wi-Fi, Desligar…) vira um bloco com o ícone
 	var k := str(it.get("kind", ""))
 	var tex := _miniatura(it)
+	if bool(it.get("redondo", false)) and (tex != null or str(it.get("glyph", "")) != ""):
+		m._icone_app(tex, r, a, _cor_item(it), str(it.get("glyph", "")))   # 17/dez: apps com ícone redondo
+		return
 	if tex != null:
 		_cobrir(tex, r, Color(1, 1, 1, a))
 		if it.get("original", false):

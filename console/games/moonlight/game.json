@@ -5,5 +5,6 @@
   "cover": "cover.png",
   "color": "#a78bfa",
   "order": 71,
-  "description": "Jogue os jogos do seu PC aqui: o PC roda o jogo (com o Sunshine instalado) e o console mostra a imagem. Home do controle para sair."
+  "description": "Jogue os jogos do seu PC aqui: o PC roda o jogo (com o Sunshine instalado) e o console mostra a imagem. Home do controle para sair.",
+  "grupo": "nuvem"
 }

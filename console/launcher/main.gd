@@ -257,7 +257,13 @@ const TR_ABRIR := 0.55
 const TR_FECHAR := 0.65
 var abrindo: Dictionary = {}       # 13.16: o que o sky-emu diz que está fazendo (abrindo.json)
 var abrindo_at: float = 0.0
-const SPLASH_ANIMADO := 10.0    # segundos de abertura animada antes de o menu "dormir" atrás do jogo
+const LOJA_ICONES := ["sun", "pad", "apps", "gauge", "pc", "check"]   # 17/dez: ícone de cada aba da SkyStore
+const SPLASH_ANIMADO := 25.0    # teto: segundos de abertura animada se a janela do jogo nunca tomar o foco
+# 17/dez: a abertura fica animada até a janela do jogo aparecer por cima (o launcher perde o foco). Depois de
+# FOCO_DORME segundos sem foco o menu dorme; quando o foco volta (jogo fechado, Home) ele acorda na hora.
+const FOCO_DORME := 0.8
+const INTRO_CARREGA := 0.35   # segundos de intro antes de o jogo começar a carregar
+var sem_foco_t: float = -1.0
 var tr_kind: String = ""        # "abrir" | "fechar" | "intro"
 var marca                       # marca.gd: intro animada com o símbolo S·S (o controle)
 var energia_t0: float = 0.0     # quando "Desligando…"/"Reiniciando…" começou (animação do símbolo)
@@ -402,6 +408,8 @@ const NOTIF_ICONS := {"central": "download", "controle": "pad", "usb": "usb", "p
 # ---------------------------------------------------------------- ciclo de vida
 
 func _ready() -> void:
+	get_window().focus_exited.connect(_on_foco_saiu)
+	get_window().focus_entered.connect(_on_foco_voltou)
 	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN   # console: o ponteiro só aparece nos apps que usam mouse
 	bench_menu = _fps_on()
 	_setup_actions()
@@ -600,8 +608,16 @@ func _process(delta: float) -> void:
 		if not OS.is_process_running(running_pid):
 			intro_jogo_t = -1.0
 			_on_game_closed()
+		elif tr_kind == "abrir":
+			# 17/dez: o jogo já está carregando enquanto a capa cresce até o centro (sem esperar a animação)
+			tr_t += delta
+			queue_redraw()
+			if tr_t >= TR_ABRIR or modo_leve:
+				tr_kind = ""
+				_esconder_menu_atras()
 		elif not splash_dormindo:
-			if t - launch_t < (2.0 if modo_leve else SPLASH_ANIMADO) or not abrindo.is_empty():   # 13.51: leve dorme logo
+			var coberto := sem_foco_t >= 0.0 and t - sem_foco_t >= FOCO_DORME and abrindo.is_empty()
+			if not coberto and (t - launch_t < (2.0 if modo_leve else SPLASH_ANIMADO) or not abrindo.is_empty()):   # 13.51: leve dorme logo
 				queue_redraw()   # abertura animada enquanto o emulador carrega
 			else:
 				splash_dormindo = true
@@ -672,10 +688,10 @@ func _process(delta: float) -> void:
 			if tr_t > 0.2 and (Input.is_action_just_pressed("sky_accept") or Input.is_action_just_pressed("sky_back")):
 				tr_t = Marca.LANCA
 				intro_jogo_t = maxf(intro_jogo_t, 2.15)   # e já começa a sair
-			if tr_t >= Marca.LANCA:
+			# 17/dez: o jogo começa a carregar logo que o fundo da intro cobre a tela (antes: em Marca.LANCA);
+			# a marca continua por cima enquanto ele carrega
+			if tr_t >= minf(Marca.LANCA, INTRO_CARREGA):
 				_launch_now(tr_g)
-		elif tr_kind == "abrir" and (tr_t >= TR_ABRIR or modo_leve):
-			_launch_now(tr_g)
 		elif tr_kind == "fechar" and (tr_t >= TR_FECHAR or modo_leve):
 			tr_kind = ""
 		return   # sem controle durante a transição
@@ -720,6 +736,7 @@ func _process(delta: float) -> void:
 	picker_t = move_toward(picker_t, 0.0 if picker.is_empty() else 1.0, delta * 8.0 * vel)
 	notif_t = move_toward(notif_t, 1.0 if notif_open else 0.0, delta * 6.5 * vel)
 	trof_t = move_toward(trof_t, 1.0 if trof_open else 0.0, delta * 6.5 * vel)
+	busca_t = move_toward(busca_t, 1.0 if busca_open else 0.0, delta * 8.0 * vel)
 	_tick_store(delta)
 	notif_scroll = lerp(notif_scroll, float(notif_sel), 1.0 if modo_leve else 1.0 - exp(-delta * 12.0))
 
@@ -787,6 +804,10 @@ func _input(event: InputEvent) -> void:
 		_wake()
 		cooldown = 0.4
 		get_viewport().set_input_as_handled()
+		return
+	if busca_open and event is InputEventKey and _busca_tecla(event):
+		busca_kb_quadro = Engine.get_process_frames()   # teclado físico: o botão "igual" não conta neste quadro
+		get_viewport().set_input_as_handled()
 
 
 func _handle_input(delta: float) -> void:
@@ -794,6 +815,10 @@ func _handle_input(delta: float) -> void:
 		return
 	if quem_open:
 		_quem_input(delta)
+		return
+	if busca_open:
+		if Engine.get_process_frames() - busca_kb_quadro > 1:
+			_busca_input()
 		return
 	if store_open:
 		_store_input(delta)
@@ -861,6 +886,8 @@ func _handle_input(delta: float) -> void:
 
 	if sys_grupo != "" and not cats.is_empty() and cats[cat]["id"] != "sistema":
 		_sys_entrar("")   # saiu da categoria Sistema: na volta ela mostra os grupos
+	if apps_grupo != "" and not cats.is_empty() and cats[cat]["id"] != "apps":
+		_apps_entrar("")
 	if Input.is_action_just_pressed("sky_menu"):
 		if not panel_open and _forcar_no_y():
 			_play("accept")
@@ -876,7 +903,10 @@ func _handle_input(delta: float) -> void:
 			_sys_entrar("")
 		elif jogos_sys != "" and not cats.is_empty() and cats[cat]["id"] == "jogos":
 			_play("back")
-			_jogos_entrar("")
+			_jogos_entrar(_jogos_pai(jogos_sys))
+		elif apps_grupo != "" and not cats.is_empty() and cats[cat]["id"] == "apps":
+			_play("back")
+			_apps_entrar("")
 	elif Input.is_action_just_pressed("sky_accept"):
 		if panel_open:
 			_panel_choose()
@@ -1336,6 +1366,8 @@ func _read_game(gdir: String, fallback_name: String):
 		"description": str(data.get("description", "")),
 		"color": Color.from_string(str(data.get("color", "#4fd1ff")), Color("4fd1ff")),
 		"order": int(data.get("order", 100)),
+		"grupo": str(data.get("grupo", "")),
+		"genero": str(data.get("genre", data.get("genero", ""))),
 		"cover": null,
 	}
 	g["cover"] = _load_tex(gdir + "/" + str(data.get("cover", "cover.png")))
@@ -1832,6 +1864,8 @@ func _build_cats() -> void:
 
 	_net_load()
 	favs = _load_favs()
+	apps_nuvem = []
+	var apps_sistema: Array = []
 	for g in games:
 		var it := _game_item(g)
 		match str(g["type"]):
@@ -1842,7 +1876,15 @@ func _build_cats() -> void:
 			"windows":
 				c_pc["items"].append(it)
 			"app", "ferramenta":
-				c_apps["items"].append(it)
+				# 17/dez: ícones redondos; jogos na nuvem num grupo "Nuvem"; teste de controle vai para o Sistema
+				it["redondo"] = true
+				if APPS_NO_SISTEMA.has(str(g["id"])):
+					it["action"] = str(APPS_NO_SISTEMA[str(g["id"])])
+					apps_sistema.append(it)
+				elif str(g.get("grupo", "")) == "nuvem" or APPS_NUVEM.has(str(g["id"])):
+					apps_nuvem.append(it)
+				else:
+					c_apps["items"].append(it)
 			"autoral":
 				it["original"] = true
 				originais.append(it)
@@ -1893,6 +1935,7 @@ func _build_cats() -> void:
 	var prev := _read_text("/opt/skystation.anterior/VERSION", "").strip_edges()
 	if prev != "":
 		c_sys["items"].append(_act("Voltar à versão anterior", "Se a atualização deu problema: volta para " + prev, "rollback", "refresh"))
+	c_sys["items"].append_array(apps_sistema)
 	sys_todos = c_sys["items"]
 	c_sys["items"] = _sys_visiveis()
 	# Favoritos (Fase 6.1) primeiro em cada lista, na mesma ordem de antes
@@ -1937,15 +1980,26 @@ func _build_cats() -> void:
 	jogos_por_sys = {}
 	for sid in by_sys:
 		jogos_por_sys[sid] = by_sys[sid]["items"]
-	jogos_raiz = discos + originais + c_games["items"] + _jogos_sistemas()
-	if jogos_sys != "" and not jogos_por_sys.has(jogos_sys):
+	# 17/dez: todos os jogos numa lista só, para a busca, as franquias, os gêneros e os tipos
+	jogos_todos = originais + c_games["items"]
+	for sid in by_sys:
+		for it in by_sys[sid]["items"]:
+			if str(it.get("kind", "")) == "game":
+				jogos_todos.append(it)
+	_explorar_montar()
+	jogos_raiz = discos + _explorar_raiz() + originais + c_games["items"] + _jogos_sistemas()
+	if jogos_sys != "" and not jogos_por_sys.has(jogos_sys) and not _jogos_filtro(jogos_sys):
 		jogos_sys = ""
 	c_games["items"] = _jogos_visiveis()
 	if jogos_sys != "":
-		c_games["title"] = str(ROM_SYSTEMS[jogos_sys]["badge"])
+		c_games["title"] = _jogos_titulo(jogos_sys)
 	cats.append(c_games)
 	if not c_pc["items"].is_empty():
 		cats.append(c_pc)
+	apps_raiz = c_apps["items"]
+	if apps_grupo != "" and apps_nuvem.is_empty():
+		apps_grupo = ""
+	c_apps["items"] = _apps_visiveis()
 	cats.append(c_apps)
 	var c_loja := _build_store_cat()
 	if not c_loja.is_empty():
@@ -2053,7 +2107,7 @@ const SYS_GRUPOS := [
 	["conect", "Conectividade", "wifi", ["settings:0", "settings:1", "settings:4", "receive"]],
 	["audio", "Áudio", "sound", ["slider:volume", "audio_out", "music", "sounds", "boot_sound"]],
 	["tela", "Tela e temas", "palette", ["goto:temas", "slider:brilho", "tv", "gamescope", "intro_jogo"]],
-	["controles", "Controles", "pad", ["wake_pad", "touchpad"]],
+	["controles", "Controles", "pad", ["teste_controles", "wake_pad", "touchpad"]],
 	["desempenho", "Desempenho e energia", "gauge", ["power_info", "modo_leve", "fps", "hwprofile"]],
 	["armazenamento", "Armazenamento", "drive", ["storage"]],
 	["sobre", "Atualização e informações", "refresh", ["update", "rollback", "settings:3"]],
@@ -2090,7 +2144,7 @@ func _sys_grupo_sub(gid: String) -> String:
 				b.append("Controle %d: %d%%%s" % [i + 1, int(pad_bats[i][0]), " (carregando)" if bool(pad_bats[i][1]) else ""])
 			if b.is_empty():
 				b.append("%d ligado%s" % [pads, "" if pads == 1 else "s"])
-			return "  ·  ".join(b) + "  ·  ligar pelo controle e touchpad"
+			return "  ·  ".join(b) + "  ·  teste de controle, ligar pelo controle e touchpad"
 		"desempenho":
 			return _power_txt() + "  ·  modo leve e medição"
 		"sobre":
@@ -2127,6 +2181,57 @@ func _sys_entrar(gid: String) -> void:
 			item_sel["sistema"] = sel
 			if cats[cat]["id"] == "sistema":
 				item_smooth = float(sel)
+
+
+# ---------------------------------------------------------------- 17/dez: Apps com o grupo Nuvem
+# Moonlight, Xbox Cloud Gaming e GeForce Now ficam juntos em "Nuvem" (A entra, B ou "Voltar" sai, como os grupos
+# do Sistema). O teste de controle saiu de Apps e foi para Sistema → Controles. Um game.json também pode pedir
+# o grupo com "grupo": "nuvem".
+const APPS_NUVEM := ["moonlight", "xcloud", "geforcenow"]
+const APPS_NO_SISTEMA := {"teste-controles": "teste_controles"}
+var apps_raiz: Array = []
+var apps_nuvem: Array = []
+var apps_grupo: String = ""
+
+
+func _apps_visiveis() -> Array:
+	if apps_grupo == "nuvem":
+		var lista := apps_nuvem.duplicate()
+		lista.append(_act("Voltar", "Volta para Apps (B também volta)", "apps:", "refresh"))
+		return lista
+	var out := apps_raiz.duplicate()
+	if not apps_nuvem.is_empty():
+		var nomes: Array = []
+		for it in apps_nuvem:
+			nomes.append(_titulo_curto(str(it.get("title", ""))))
+		var nv := _act("Nuvem", ", ".join(nomes) + "  ·  jogue pela internet ou pelo seu PC", "apps:nuvem", "cloud",
+			Color("6366f1"))
+		nv["grupo_nuvem"] = true
+		nv["redondo"] = true
+		out.insert(0, nv)
+	return out
+
+
+func _titulo_curto(t: String) -> String:
+	return t.replace(" Cloud Gaming", " Cloud")
+
+
+func _apps_entrar(gid: String) -> void:
+	var antes := apps_grupo
+	apps_grupo = gid
+	for c in cats:
+		if c["id"] != "apps":
+			continue
+		c["items"] = _apps_visiveis()
+		c["title"] = "Nuvem" if gid == "nuvem" else "Apps"
+		var sel := 0
+		if gid == "":
+			for i in c["items"].size():
+				if str(c["items"][i].get("action", "")) == "apps:" + antes:
+					sel = i
+		item_sel["apps"] = sel
+		if not cats.is_empty() and cats[cat]["id"] == "apps":
+			item_smooth = float(sel)
 
 
 # ---------------------------------------------------------------- 11/dez: Jogos por empresa
@@ -2188,6 +2293,8 @@ func _jogos_visiveis() -> Array:
 		if jogos_raiz.is_empty():
 			return [_act("Nenhum jogo", "Pastas com game.json em ~/skystation/games", "", "pad")]
 		return jogos_raiz
+	if _jogos_filtro(jogos_sys):
+		return _explorar_lista(jogos_sys)
 	var lista: Array = jogos_por_sys.get(jogos_sys, []).duplicate()
 	lista.append(_act("Voltar", "Volta para Jogos (B também volta)", "jogos:", "refresh"))
 	return lista
@@ -2202,8 +2309,12 @@ func _jogos_entrar(sid: String) -> void:
 			jogos_sel_sys[antes] = int(item_sel.get("jogos", 0))
 		jogos_sys = sid
 		c["items"] = _jogos_visiveis()
-		c["title"] = "Jogos" if sid == "" else str(ROM_SYSTEMS[sid]["badge"])
+		c["title"] = _jogos_titulo(sid)
 		var sel := int(jogos_sel_sys.get(sid, 0)) if sid != "" else 0
+		if sid == "explorar" and _jogos_filtro(antes):   # voltou de uma franquia/gênero: foco nela
+			for i in c["items"].size():
+				if str(c["items"][i].get("action", "")) == "jogos:" + antes:
+					sel = i
 		if sid == "":   # ao sair, o foco volta para o sistema de onde veio
 			for i in c["items"].size():
 				if str(c["items"][i].get("action", "")) == "jogos:" + antes:
@@ -2267,6 +2378,13 @@ func _activate() -> void:
 	if action.begins_with("jogos:"):
 		_play("accept")
 		_jogos_entrar(action.substr(6))
+		return
+	if action == "busca":
+		_busca_abrir()
+		return
+	if action.begins_with("apps:"):
+		_play("accept" if action != "apps:" else "back")
+		_apps_entrar(action.substr(5))
 		return
 	if action.begins_with("goto:"):
 		painel_sel = -1
@@ -2383,6 +2501,8 @@ func _launch(g: Dictionary) -> void:
 	tr_from = sel_rect if sel_rect.has_area() else Rect2(size.x * 0.25 - 40, size.y * 0.5 - 52, 78, 104)
 	panel_open = false
 	queue_redraw()
+	if tr_kind == "abrir":
+		_launch_now(g, true)   # 17/dez: carrega em paralelo com a transição; ela termina com o jogo abrindo
 
 
 # 15/dez: a intro da marca roda antes de jogos (não de apps como o Terminal); some no modo leve e pode ser
@@ -2391,8 +2511,9 @@ func _intro_ligada(g: Dictionary) -> bool:
 	return not modo_leve and str(g.get("type", "")) != "app" and not FileAccess.file_exists(conf_dir + "/intro.off")
 
 
-func _launch_now(g: Dictionary) -> void:
-	tr_kind = ""   # nunca repetir a abertura, mesmo se algo abaixo falhar
+func _launch_now(g: Dictionary, em_transicao: bool = false) -> void:
+	if not em_transicao:
+		tr_kind = ""   # nunca repetir a abertura, mesmo se algo abaixo falhar
 	var pid: int
 	if FileAccess.file_exists("/opt/skystation/bin/sky-run"):
 		pid = OS.create_process("/opt/skystation/bin/sky-run", [g["dir"], g["exec"], g["id"], g["title"]])
@@ -2407,10 +2528,19 @@ func _launch_now(g: Dictionary) -> void:
 	running_id = str(g["id"])
 	launch_t = t
 	splash_dormindo = false
+	sem_foco_t = -1.0
 	queue_redraw()
-	# A abertura fica animada enquanto o emulador carrega (até a janela do jogo cobrir a tela); depois de
-	# SPLASH_ANIMADO segundos o menu dorme: sem redesenho, no máximo 4 checagens por segundo.
+	# A abertura fica animada enquanto o emulador carrega (até a janela do jogo cobrir a tela); quando a
+	# janela do jogo toma o foco (ou no teto SPLASH_ANIMADO) o menu dorme: sem redesenho, 4 checagens por segundo.
 	Engine.max_fps = 30
+	if not em_transicao:
+		_esconder_menu_atras()
+
+
+func _esconder_menu_atras() -> void:
+	# o menu sai de trás da abertura só quando a capa já cobriu a tela (sem piscar preto no meio)
+	if running_pid == -1:
+		return
 	bg.visible = false
 	bg_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED   # ondas paradas: o jogo fica com a GPU
 	if fundo_video != null:
@@ -2422,7 +2552,23 @@ func _launch_now(g: Dictionary) -> void:
 		music.stop()
 
 
+func _on_foco_saiu() -> void:
+	if running_pid != -1:
+		sem_foco_t = t   # a janela do jogo apareceu por cima: daqui a pouco o menu dorme
+
+
+func _on_foco_voltou() -> void:
+	sem_foco_t = -1.0
+	if running_pid != -1 and splash_dormindo:
+		# jogo fechando ou Home: acorda já, para a volta ao menu não ficar presa em 4 quadros por segundo
+		splash_dormindo = false
+		OS.low_processor_usage_mode = false
+		Engine.max_fps = 30
+		queue_redraw()
+
+
 func _on_game_closed() -> void:
+	sem_foco_t = -1.0
 	running_pid = -1
 	abrindo = {}
 	DirAccess.remove_absolute(run_dir + "/abrindo.json")
@@ -4626,7 +4772,7 @@ func _draw() -> void:
 		if desfoque.visible:
 			desfoque_mat.set_shader_parameter("forca", jt * jt * (3.0 - 2.0 * jt))
 		camada.queue_redraw()
-	if running_pid != -1:
+	if running_pid != -1 and tr_kind != "abrir":
 		_draw_splash(w, h, 1.0, 1.0)
 		if intro_jogo_t >= 0.0:
 			marca.desenhar(w, h, intro_jogo_t)
@@ -4674,6 +4820,8 @@ func _draw() -> void:
 			_icon(toast_icon, Vector2(r.position.x + 32, r.position.y + 22), 24.0, Color(accent, ta))
 		_cv.draw_multiline_string(font, Vector2(r.position.x + 24 + icon_w, r.position.y + 29), toast_msg,
 			HORIZONTAL_ALIGNMENT_LEFT, maxw, 18, -1, Color(WHITE, ta))
+	if busca_t > 0.0:
+		_draw_busca(w, h)
 	if dim_t > 0.0:
 		_draw_dim(w, h)
 	if inst_pid != -1 and intro_t >= INTRO_LEN:
@@ -5310,10 +5458,13 @@ func _build_store_cat() -> Dictionary:
 			sub = "Instalado  ·  versão %s  ·  A: abrir  ·  △: remover" % tem
 		if bool(i.get("oficial", false)):
 			sub = "★ Oficial  ·  " + sub
-		var it := _act(str(i.get("nome", slug)), sub, "loja:" + slug, "download",
+		var ic_tipo: String = {"jogo": "pad", "app": "apps", "emulador": "gauge", "tema": "palette", "pc": "pc"}.get(tipo, "store")
+		var it := _act(str(i.get("nome", slug)), sub, "loja:" + slug, ic_tipo,
 			Color(accent) if bool(i.get("atualizar", false)) else Color(0, 0, 0, 0))
 		it["desc"] = str(i.get("resumo", ""))
 		var capa := str(i.get("capa_local", ""))
+		if capa == "":
+			capa = str(i.get("icone", ""))   # 17/dez: sem capa, ao menos o ícone do app (não o de download)
 		if capa != "":
 			it["cover"] = _load_tex(capa)
 		c["items"].append(it)
@@ -5753,7 +5904,149 @@ func _store_arte(i: Dictionary, r: Rect2, a: float, raio: int = 10) -> void:
 	var gl := ""
 	if ic == null:
 		gl = {"emulador": "pad", "app": "apps", "pc": "monitor", "jogo": "pad", "tema": "palette"}.get(tipo, "apps")
+	var sid := str(i.get("id_sistema", str(i.get("slug", "")).trim_prefix("sistema-")))
+	if CAPAS_SISTEMA.has(sid):
+		_capa_sistema(r, i, CAPAS_SISTEMA[sid], a, ic)   # 17/dez: emulador ganha uma "caixa" própria
+		return
 	_capa_gerada(r, str(i.get("nome", "?")), rot, col, a, ic, gl)
+
+
+# 17/dez: capas desenhadas para os emuladores e apps do sistema (sem logotipos de marca): o console que o
+# emulador abre em letras grandes, a cor da família e um desenho de fundo diferente para cada uma.
+# [rótulo grande, cor, desenho, legenda]
+const CAPAS_SISTEMA := {
+	"rpcs3": ["PS3", "1d4ed8", "ondas", "PlayStation 3"], "pcsx2": ["PS2", "1e3a8a", "linhas", "PlayStation 2"],
+	"shadps4": ["PS4", "0b5cd6", "circulos", "PlayStation 4"], "vita3k": ["VITA", "0e7490", "circulos", "PS Vita"],
+	"cemu": ["Wii U", "0891b2", "pontos", "Nintendo Wii U"], "switch": ["Switch", "dc2626", "pontos", "Nintendo Switch"],
+	"xemu": ["XBOX", "15803d", "grade", "Xbox original"], "xenia": ["360", "16a34a", "grade", "Xbox 360"],
+	"xenia-edge": ["360", "65a30d", "grade", "Xbox 360 · Edge"], "nucleos": ["RETRO", "7c3aed", "pixels", "Consoles clássicos"],
+	"moonlight": ["STREAM", "4f46e5", "ondas", "Jogos do seu PC"], "geforcenow": ["NUVEM", "65a30d", "circulos", "GeForce Now"],
+	"xcloud": ["NUVEM", "16a34a", "circulos", "Xbox Cloud Gaming"], "youtube": ["VÍDEO", "dc2626", "linhas", "YouTube"],
+	"lsfg": ["FPS+", "c026d3", "linhas", "Mais quadros"], "mangohud": ["HUD", "ca8a04", "grade", "Medidor de desempenho"],
+}
+
+
+func _capa_sistema(r: Rect2, i: Dictionary, def: Array, a: float, ic: Texture2D) -> void:
+	var col := Color(str(def[1]))
+	_rrect(r, Color(col.darkened(0.7), a), 10)
+	_grad(r.grow(-1), Color(col.darkened(0.05), a), Color(col.darkened(0.78), a), false)
+	# desenho de fundo, recortado dentro da caixa
+	var c := r.get_center()
+	var linha := Color(1, 1, 1, 0.09 * a)
+	match str(def[2]):
+		"ondas":
+			for k in 7:
+				var pts := PackedVector2Array()
+				for q in 21:
+					var x := r.position.x + r.size.x * q / 20.0
+					pts.append(Vector2(x, r.position.y + r.size.y * (0.18 + k * 0.1) + sin(q * 0.55 + k) * r.size.y * 0.035))
+				_cv.draw_polyline(pts, linha, 1.5, true)
+		"linhas":
+			var passo := r.size.x / 9.0
+			for k in 20:
+				var x0 := r.position.x - r.size.y * 0.5 + k * passo
+				var p0 := Vector2(maxf(x0, r.position.x), r.position.y + maxf(0.0, r.position.x - x0))
+				var p1 := Vector2(minf(x0 + r.size.y, r.end.x), r.end.y - maxf(0.0, x0 + r.size.y - r.end.x))
+				if p0.x < p1.x:
+					_cv.draw_line(p0, p1, linha, 1.5, true)
+		"circulos":
+			for k in range(1, 7):
+				_cv.draw_arc(Vector2(r.end.x, r.position.y + r.size.y * 0.3), r.size.x * 0.22 * k, PI * 0.5, PI * 1.02,
+					24, linha, 1.5, true)
+		"pontos":
+			var pg := r.size.x / 8.0
+			for yy in int(r.size.y / pg):
+				for xx in 8:
+					_cv.draw_circle(r.position + Vector2(pg * (xx + 0.5), pg * (yy + 0.5)), pg * 0.08, linha)
+		"grade":
+			var gp := r.size.x / 6.0
+			for xx in range(1, 6):
+				_cv.draw_line(Vector2(r.position.x + gp * xx, r.position.y), Vector2(r.position.x + gp * xx, r.end.y), linha, 1.0)
+			for yy in range(1, int(r.size.y / gp) + 1):
+				_cv.draw_line(Vector2(r.position.x, r.position.y + gp * yy), Vector2(r.end.x, r.position.y + gp * yy), linha, 1.0)
+		"pixels":
+			var px := r.size.x / 10.0
+			for yy in int(r.size.y / px):
+				for xx in 10:
+					if (xx * 7 + yy * 13) % 5 == 0:
+						_cv.draw_rect(Rect2(r.position + Vector2(px * xx, px * yy), Vector2(px * 0.8, px * 0.8)), linha)
+	_glow(Vector2(c.x, r.position.y + r.size.y * 0.42), r.size.x * 0.7, Color(col.lightened(0.35), 0.35 * a))
+	# faixa de cima, como nas caixas de console
+	var fh := clampf(r.size.y * 0.1, 10.0, 28.0)
+	_rrect(Rect2(r.position, Vector2(r.size.x, fh)), Color(0, 0, 0, 0.5 * a), 10)
+	var fs_r := int(clampf(fh * 0.5, 7.0, 14.0))
+	_text("SKYSTATION · " + ("EMULADOR" if str(i.get("tipo", "")) == "emulador" else "APP"),
+		Vector2(r.position.x, r.position.y + fh * 0.5 + fs_r * 0.38), fs_r, Color(WHITE, 0.8 * a), true, r.size.x,
+		HORIZONTAL_ALIGNMENT_CENTER)
+	# rótulo grande
+	var rot := str(def[0])
+	var fs := int(clampf(r.size.x * (0.34 if rot.length() <= 4 else 0.24), 12.0, 92.0))
+	var ry := r.position.y + r.size.y * 0.46 + fs * 0.36
+	_text(rot, Vector2(r.position.x + 2, ry + 3), fs, Color(0, 0, 0, 0.35 * a), true, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(rot, Vector2(r.position.x, ry), fs, Color(WHITE, a), true, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var fs_l := int(clampf(r.size.x * 0.075, 8.0, 20.0))
+	_text(_fit(str(def[3]).to_upper(), fs_l, r.size.x - 12.0, true), Vector2(r.position.x, ry + fs_l * 1.7), fs_l,
+		Color(col.lightened(0.6), 0.9 * a), true, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	# rodapé: o nome do programa (e o ícone dele, redondo, quando houver)
+	var by := r.end.y - r.size.y * 0.13
+	_cv.draw_rect(Rect2(r.position.x + 1, by, r.size.x - 2, r.end.y - by - 1), Color(0, 0, 0, 0.35 * a))
+	var nome := str(i.get("nome", ""))
+	var fs_n := int(clampf(r.size.x * 0.085, 8.0, 20.0))
+	var bx := r.position.x
+	if ic != null:
+		var lado := (r.end.y - by) * 0.7
+		_tex_redonda(ic, Vector2(r.position.x + 8.0 + lado / 2.0, by + (r.end.y - by) / 2.0), lado / 2.0, a)
+		bx += lado + 8.0
+	_text(_fit(nome, fs_n, r.end.x - bx - 10.0, true), Vector2(bx, by + (r.end.y - by) * 0.5 + fs_n * 0.36), fs_n,
+		Color(WHITE, 0.92 * a), true, r.end.x - bx, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+# 17/dez: ícone redondo (Apps e loja): a textura recortada num círculo, com aro fino
+# uv_c: centro do recorte na imagem (0 a 1); uv_r: raio do recorte em fração do lado menor da imagem.
+func _tex_redonda(tex: Texture2D, c: Vector2, raio: float, a: float, aro: Color = Color(1, 1, 1, 0.22),
+		uv_c: Vector2 = Vector2(0.5, 0.5), uv_r: float = 0.5) -> void:
+	var pts := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var n := 48
+	var ts := tex.get_size()
+	var cpx := ts * uv_c
+	var rpx := minf(ts.x, ts.y) * uv_r
+	for q in n:
+		var ang := TAU * q / n
+		var d := Vector2(cos(ang), sin(ang))
+		pts.append(c + d * raio)
+		var uv := (cpx + d * rpx) / ts
+		uvs.append(Vector2(clampf(uv.x, 0.0, 1.0), clampf(uv.y, 0.0, 1.0)))
+	_cv.draw_colored_polygon(pts, Color(1, 1, 1, a), uvs, tex)
+	_cv.draw_arc(c, raio, 0, TAU, n, Color(aro, aro.a * a), 1.5, true)
+
+
+# 17/dez: os apps viram ícones redondos, todos no mesmo padrão (como o círculo da Steam): o desenho do meio
+# da capa recortado num círculo, sobre uma placa da cor do app, com o nome embaixo.
+func _icone_app(tex: Texture2D, r: Rect2, a: float, col: Color, glyph: String = "") -> void:
+	if col.a == 0.0:
+		col = accent
+	_rrect(r, Color(col.darkened(0.72), 0.92 * a), 12)
+	_grad(r.grow(-1), Color(col.darkened(0.35), 0.55 * a), Color(0, 0, 0, 0.0), false)
+	var raio := minf(r.size.x * 0.4, r.size.y * 0.4)
+	var c := r.get_center()
+	_glow(c, raio * 2.1, Color(col.lightened(0.25), 0.45 * a))
+	_cv.draw_circle(c + Vector2(0, raio * 0.08), raio * 1.04, Color(0, 0, 0, 0.45 * a))
+	if tex != null:
+		_tex_redonda(tex, c, raio, a, Color(1, 1, 1, 0.35), Vector2(0.5, 0.42), 0.34)
+		return
+	# sem capa (o grupo Nuvem): círculo com degradê da cor e o ícone no meio
+	var pts := PackedVector2Array()
+	var cs := PackedColorArray()
+	for q in 48:
+		var ang := TAU * q / 48.0
+		var d := Vector2(cos(ang), sin(ang))
+		pts.append(c + d * raio)
+		cs.append(Color(col.lightened(0.25).lerp(col.darkened(0.45), (d.y + 1.0) * 0.5), a))
+	_cv.draw_polygon(pts, cs)
+	_cv.draw_arc(c, raio, 0, TAU, 48, Color(1, 1, 1, 0.35 * a), 1.5, true)
+	if glyph != "":
+		_icon(glyph, c, raio * 1.0, Color(WHITE, a))
 
 
 func _store_chip(txt: String, pos: Vector2, col: Color, a: float, cheio: bool = true) -> float:
@@ -5792,13 +6085,13 @@ func _draw_store(w: float, h: float, ua: float) -> void:
 	elif not foco.is_empty():
 		_glow(Vector2(w * 0.7, h * 0.2), h * 0.9, Color(_store_cor(foco), 0.18 * a))
 	# topo: marca e abas
-	_icon("download", Vector2(66, 48 + oy), 26.0, Color(accent, a))
+	_icon("store", Vector2(66, 48 + oy), 26.0, Color(accent, a))
 	_text("Sky", Vector2(88, 57 + oy), 24, Color(WHITE, a), true)
 	_text("Store", Vector2(88 + font_bold.get_string_size("Sky", HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x, 57 + oy), 24,
 		Color(accent, a), true)
 	var larg := 0.0
 	for nome in LOJA_ABAS:
-		larg += font_bold.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 44.0
+		larg += font_bold.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 44.0 + 26.0
 	var x := (w - larg) / 2.0
 	var tem_atualizacao := false
 	for i in loja.get("itens", []):
@@ -5808,12 +6101,16 @@ func _draw_store(w: float, h: float, ua: float) -> void:
 		var nome: String = LOJA_ABAS[k]
 		var tw := font_bold.get_string_size(nome, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
 		var on := k == store_tab
-		_text(nome, Vector2(x + 22, 56 + oy), 18, Color(WHITE if on else MUTED, a * (1.0 if on else 0.75)), on)
+		# 17/dez: cada seção com seu ícone e a escolhida numa pílula (antes era só o texto sublinhado)
+		var pw := tw + 26.0 + 28.0
 		if on:
-			_rrect(Rect2(x + 22, 66 + oy, tw, 3), Color(accent, a), 2)
+			_rrect(Rect2(x + 8, 34 + oy, pw, 34), Color(accent, 0.22 * a), 17, Color(accent, 0.75 * a), 1)
+		var ic_cor := Color(accent.lightened(0.25) if on else MUTED, a * (1.0 if on else 0.7))
+		_icon(LOJA_ICONES[k] if k < LOJA_ICONES.size() else "store", Vector2(x + 30, 51 + oy), 18.0, ic_cor)
+		_text(nome, Vector2(x + 46, 57 + oy), 18, Color(WHITE if on else MUTED, a * (1.0 if on else 0.75)), on)
 		if k == 3 and tem_atualizacao:
-			_cv.draw_circle(Vector2(x + 22 + tw + 7, 42 + oy), 4.0, Color(accent, a))
-		x += tw + 44.0
+			_cv.draw_circle(Vector2(x + 46 + tw + 7, 40 + oy), 4.0, Color(accent, a))
+		x += tw + 44.0 + 26.0
 	_store_dicas([["R1", ""]], x + 34, 55 + oy, a * (0.0 if store_det != "" else 1.0))
 	var online := bool(loja.get("ok", false))
 	var st := "SkyNetwork" if online else ("conectando…" if loja.is_empty() else "sem conexão")
@@ -6898,3 +7195,447 @@ func _draw_quem(w: float, h: float) -> void:
 			cw + 60, HORIZONTAL_ALIGNMENT_CENTER)
 	var dica := "Ⓐ Escolher    Ⓑ " + ("Sem usuário neste controle" if quem_passo == 2 else "Continuar com " + profile_name)
 	_text(dica, Vector2(0, y + cw * 1.06 + 92), 14, Color(MUTED, e), false, w, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+# ---------------------------------------------------------------- 17/dez: busca, franquias, gêneros e tipos
+# Em Jogos, antes dos sistemas: "Buscar" (teclado na tela, resultado na hora) e "Explorar" (franquias que
+# juntam os jogos de várias plataformas, gêneros e tipos). Tudo vira uma lista como a de um sistema, então
+# A abre o jogo e B volta um nível (franquia → Explorar → Jogos).
+const FRANQUIAS := [
+	["Resident Evil", ["resident evil", "biohazard"], "Terror"], ["Silent Hill", ["silent hill"], "Terror"],
+	["Dino Crisis", ["dino crisis"], "Terror"], ["Metal Gear", ["metal gear"], "Ação e furtividade"],
+	["Grand Theft Auto", ["grand theft auto", "gta "], "Ação"], ["God of War", ["god of war"], "Ação"],
+	["Devil May Cry", ["devil may cry"], "Ação"], ["Onimusha", ["onimusha"], "Ação"],
+	["Gran Turismo", ["gran turismo"], "Corrida"], ["Need for Speed", ["need for speed"], "Corrida"],
+	["Burnout", ["burnout"], "Corrida"], ["Twisted Metal", ["twisted metal"], "Corrida"],
+	["Guitar Hero", ["guitar hero"], "Música"], ["Rock Band", ["rock band"], "Música"],
+	["Final Fantasy", ["final fantasy"], "RPG"], ["Kingdom Hearts", ["kingdom hearts"], "RPG"],
+	["Persona", ["persona", "shin megami tensei persona"], "RPG"], ["Pokémon", ["pokemon"], "RPG"],
+	["Dragon Quest", ["dragon quest", "dragon warrior"], "RPG"],
+	["Tekken", ["tekken"], "Luta"], ["Mortal Kombat", ["mortal kombat"], "Luta"],
+	["Street Fighter", ["street fighter"], "Luta"], ["Dragon Ball", ["dragon ball"], "Luta"],
+	["Naruto", ["naruto"], "Luta"], ["Soulcalibur", ["soulcalibur", "soul calibur"], "Luta"],
+	["FIFA", ["fifa"], "Esporte"], ["Pro Evolution Soccer", ["pro evolution soccer", "winning eleven", "pes 20"], "Esporte"],
+	["Tony Hawk's", ["tony hawk"], "Esporte"],
+	["Mario", ["super mario", "mario "], "Plataforma"], ["Crash Bandicoot", ["crash "], "Plataforma"],
+	["Spyro", ["spyro"], "Plataforma"], ["Sonic", ["sonic"], "Plataforma"], ["Ratchet & Clank", ["ratchet"], "Plataforma"],
+	["Jak and Daxter", ["jak "], "Plataforma"], ["Sly Cooper", ["sly "], "Plataforma"], ["Kirby", ["kirby"], "Plataforma"],
+	["Donkey Kong", ["donkey kong"], "Plataforma"], ["Mega Man", ["mega man", "megaman", "rockman"], "Plataforma"],
+	["Castlevania", ["castlevania"], "Ação"], ["Metroid", ["metroid"], "Aventura"],
+	["Zelda", ["legend of zelda", "zelda"], "Aventura"], ["Uncharted", ["uncharted"], "Aventura"],
+	["Call of Duty", ["call of duty"], "Tiro"], ["Medal of Honor", ["medal of honor"], "Tiro"],
+	["Halo", ["halo"], "Tiro"], ["Syphon Filter", ["syphon filter"], "Tiro"], ["Metal Slug", ["metal slug"], "Tiro"],
+	["Ace Combat", ["ace combat"], "Simulação"], ["The Sims", ["sims "], "Simulação"],
+]
+const TIPOS_JOGO := [
+	["favoritos", "Favoritos", "trophy"], ["mesa", "Consoles de mesa", "monitor"],
+	["portateis", "Portáteis", "battery"], ["originais", "Originais SkyStation", "pad"],
+]
+const PORTATEIS := ["psp", "vita", "gb", "gba", "nds", "3ds"]
+var jogos_todos: Array = []
+var franquias: Dictionary = {}   # nome -> itens (2 ou mais jogos)
+var generos: Dictionary = {}     # gênero -> itens
+var busca_txt: String = ""
+var busca_open: bool = false
+var busca_sel: Vector2i = Vector2i.ZERO
+var busca_t: float = 0.0
+var busca_kb_quadro: int = -10
+const BUSCA_TECLAS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM:'&"]
+
+
+func _jogos_filtro(sid: String) -> bool:
+	return sid == "explorar" or sid == "busca" or sid.begins_with("franquia:") or sid.begins_with("genero:") \
+		or sid.begins_with("tipo:")
+
+
+func _jogos_pai(sid: String) -> String:
+	return "explorar" if sid.begins_with("franquia:") or sid.begins_with("genero:") or sid.begins_with("tipo:") else ""
+
+
+func _jogos_titulo(sid: String) -> String:
+	if sid == "":
+		return "Jogos"
+	if ROM_SYSTEMS.has(sid):
+		return str(ROM_SYSTEMS[sid]["badge"])
+	if sid == "explorar":
+		return "Explorar"
+	if sid == "busca":
+		return "Busca: " + busca_txt if busca_txt != "" else "Busca"
+	for t in TIPOS_JOGO:
+		if sid == "tipo:" + str(t[0]):
+			return str(t[1])
+	return sid.get_slice(":", 1)
+
+
+static func _norm(t: String) -> String:
+	# título comparável: minúsculas, sem acento, sem região "(USA)" / "[!]" e sem pontuação
+	var s := t.to_lower()
+	var re := RegEx.create_from_string("[\\(\\[][^\\)\\]]*[\\)\\]]")
+	s = re.sub(s, "", true)
+	var de := "áàâãäéèêëíìîïóòôõöúùûüçñ"
+	var para := "aaaaaeeeeiiiiooooouuuucn"
+	for i in de.length():
+		s = s.replace(de[i], para[i])
+	for ch in ["★", ":", "-", "_", ".", ",", "!", "?", "'", "\"", "/"]:
+		s = s.replace(ch, " ")
+	while s.contains("  "):
+		s = s.replace("  ", " ")
+	s = s.strip_edges()
+	if s.begins_with("the "):
+		s = s.substr(4)
+	return s + " "
+
+
+func _sys_ordem(it: Dictionary) -> int:
+	var sid := str(it.get("game", {}).get("sys", ""))
+	var k := 0
+	for e in EMPRESAS:
+		for x in e[1]:
+			if x == sid:
+				return k
+			k += 1
+	return 99
+
+
+func _franquia_de(titulo: String) -> String:
+	var n := _norm(titulo)
+	for f in FRANQUIAS:
+		for alias in f[1]:
+			if n.begins_with(str(alias)):
+				return str(f[0])
+	return ""
+
+
+func _franquia_auto(titulo: String) -> String:
+	# sem franquia conhecida: o nome sem número/subtítulo ("Spider Man 2" -> "spider man")
+	var n := _norm(titulo).strip_edges()
+	var re := RegEx.create_from_string("^(.+?)( (\\d+|ii|iii|iv|v|vi|vii|viii|ix|x))?( .*)?$")
+	var partes := n.split(" ")
+	if partes.size() < 2:
+		return ""
+	var m2 := re.search(n)
+	var base := " ".join(partes.slice(0, 2))
+	if m2 != null and m2.get_string(2) != "":
+		base = m2.get_string(1)
+	return base
+
+
+func _explorar_montar() -> void:
+	franquias = {}
+	generos = {}
+	var auto := {}
+	for it in jogos_todos:
+		var g: Dictionary = it.get("game", {})
+		var titulo := str(g.get("title", it.get("title", "")))
+		var fr := _franquia_de(titulo)
+		if fr != "":
+			if not franquias.has(fr):
+				franquias[fr] = []
+			franquias[fr].append(it)
+		else:
+			var ba := _franquia_auto(titulo)
+			if ba != "":
+				if not auto.has(ba):
+					auto[ba] = []
+				auto[ba].append(it)
+		# gênero: o da ficha (internet), o do game.json ou o da franquia
+		var gs: Array = []
+		var f := _ficha(g) if not g.is_empty() else {}
+		if typeof(f.get("generos")) == TYPE_ARRAY:
+			for x in f["generos"]:
+				gs.append(str(x).capitalize())
+		if gs.is_empty() and str(g.get("genero", "")) != "":
+			gs.append(str(g["genero"]).capitalize())
+		if gs.is_empty() and fr != "":
+			for ff in FRANQUIAS:
+				if ff[0] == fr:
+					gs.append(str(ff[2]))
+		for x in gs.slice(0, 2):
+			if not generos.has(x):
+				generos[x] = []
+			generos[x].append(it)
+	for ba in auto:   # mesmo nome em 2 jogos ou mais vira franquia (com o nome do primeiro jogo, sem o número)
+		if auto[ba].size() >= 2:
+			var t0 := str(auto[ba][0].get("game", {}).get("title", auto[ba][0].get("title", "")))
+			var nome := t0.split(" (")[0].split(" - ")[0].split(":")[0].strip_edges()
+			var re := RegEx.create_from_string("\\s+(\\d+|II|III|IV|V|VI)$")
+			nome = re.sub(nome, "")
+			franquias[nome] = auto[ba]
+	for fr in franquias.keys():
+		if franquias[fr].size() < 2:
+			franquias.erase(fr)
+		else:
+			franquias[fr].sort_custom(func(x, y):
+				var ox := _sys_ordem(x)
+				var oy := _sys_ordem(y)
+				if ox != oy:
+					return ox < oy
+				return str(x.get("title", "")).naturalnocasecmp_to(str(y.get("title", ""))) < 0)
+
+
+func _explorar_raiz() -> Array:
+	if jogos_todos.size() < 2:
+		return []
+	var b := _act("Buscar", "Procure pelo nome em todas as plataformas  ·  %d jogos" % jogos_todos.size(), "busca", "search",
+		Color("0ea5e9"))
+	b["redondo"] = true
+	var partes: Array = []
+	if not franquias.is_empty():
+		partes.append("%d franquia%s" % [franquias.size(), "" if franquias.size() == 1 else "s"])
+	if not generos.is_empty():
+		partes.append("%d gênero%s" % [generos.size(), "" if generos.size() == 1 else "s"])
+	partes.append("tipos")
+	var e := _act("Explorar", "Franquias de várias plataformas, gêneros e tipos  ·  " + ", ".join(partes), "jogos:explorar",
+		"apps", Color("a855f7"))
+	e["redondo"] = true
+	return [b, e]
+
+
+func _plataformas_txt(lista: Array) -> String:
+	var bs: Array = []
+	for it in lista:
+		var sid := str(it.get("game", {}).get("sys", ""))
+		var b := str(ROM_SYSTEMS[sid]["badge"]) if ROM_SYSTEMS.has(sid) else "SkyStation"
+		if not bs.has(b):
+			bs.append(b)
+	return ", ".join(bs)
+
+
+func _capa_de(lista: Array) -> Texture2D:
+	for it in lista:
+		if it.get("cover") is Texture2D:
+			return it["cover"]
+	return null
+
+
+func _explorar_lista(sid: String) -> Array:
+	var out: Array = []
+	if sid == "explorar":
+		var nomes := franquias.keys()
+		nomes.sort_custom(func(x, y): return str(x).naturalnocasecmp_to(str(y)) < 0)
+		for fr in nomes:
+			var l: Array = franquias[fr]
+			var it := _act(str(fr), "Franquia  ·  %d jogos  ·  %s" % [l.size(), _plataformas_txt(l)], "jogos:franquia:" + str(fr),
+				"pad", Color("7c3aed"))
+			it["cover"] = _capa_de(l)
+			it["empresa"] = "Franquia"
+			out.append(it)
+		var gn := generos.keys()
+		gn.sort_custom(func(x, y): return str(x).naturalnocasecmp_to(str(y)) < 0)
+		for ge in gn:
+			var n: int = generos[ge].size()
+			out.append(_act(str(ge), "Gênero  ·  %d jogo%s" % [n, "" if n == 1 else "s"], "jogos:genero:" + str(ge), "note",
+				Color("db2777")))
+		for tp in TIPOS_JOGO:
+			var l2 := _jogos_do_tipo(str(tp[0]))
+			if not l2.is_empty():
+				out.append(_act(str(tp[1]), "Tipo  ·  %d jogo%s" % [l2.size(), "" if l2.size() == 1 else "s"],
+					"jogos:tipo:" + str(tp[0]), str(tp[2]), Color("0d9488")))
+		out.append(_act("Voltar", "Volta para Jogos (B também volta)", "jogos:", "refresh"))
+		return out
+	if sid == "busca":
+		out = _busca_resultado(busca_txt)
+		if out.is_empty():
+			out.append(_act("Nada encontrado", "Nenhum jogo com \"%s\" no nome  ·  A: buscar de novo" % busca_txt, "busca", "search"))
+		else:
+			out.append(_act("Buscar de novo", "Muda o que procurar", "busca", "search"))
+		out.append(_act("Voltar", "Volta para Jogos (B também volta)", "jogos:", "refresh"))
+		return out
+	if sid.begins_with("franquia:"):
+		out = franquias.get(sid.substr(9), []).duplicate()
+	elif sid.begins_with("genero:"):
+		out = generos.get(sid.substr(7), []).duplicate()
+	elif sid.begins_with("tipo:"):
+		out = _jogos_do_tipo(sid.substr(5))
+	out.append(_act("Voltar", "Volta para Explorar (B também volta)", "jogos:explorar", "refresh"))
+	return out
+
+
+func _jogos_do_tipo(tp: String) -> Array:
+	var out: Array = []
+	for it in jogos_todos:
+		var g: Dictionary = it.get("game", {})
+		var sid := str(g.get("sys", ""))
+		match tp:
+			"favoritos":
+				if bool(it.get("fav", false)):
+					out.append(it)
+			"mesa":
+				if sid != "" and not PORTATEIS.has(sid):
+					out.append(it)
+			"portateis":
+				if PORTATEIS.has(sid):
+					out.append(it)
+			"originais":
+				if bool(it.get("original", false)):
+					out.append(it)
+	return out
+
+
+func _busca_resultado(q: String) -> Array:
+	var nq := _norm(q).strip_edges()
+	if nq == "":
+		return []
+	var palavras := nq.split(" ", false)
+	var out: Array = []
+	for it in jogos_todos:
+		var n := _norm(str(it.get("game", {}).get("title", it.get("title", ""))))
+		var ok := true
+		for p in palavras:
+			if not n.contains(p):
+				ok = false
+				break
+		if ok:
+			out.append(it)
+	out.sort_custom(func(x, y):   # quem começa com o que foi digitado vem primeiro
+		var nx := _norm(str(x.get("title", ""))).begins_with(nq)
+		var ny := _norm(str(y.get("title", ""))).begins_with(nq)
+		if nx != ny:
+			return nx
+		return str(x.get("title", "")).naturalnocasecmp_to(str(y.get("title", ""))) < 0)
+	return out
+
+
+# ---- teclado da busca
+
+func _busca_abrir() -> void:
+	busca_open = true
+	busca_sel = Vector2i(0, 1)
+	_play("accept")
+
+
+func _busca_fechar(ver: bool) -> void:
+	busca_open = false
+	cooldown = 0.2
+	if ver and busca_txt.strip_edges() != "":
+		_play("accept")
+		_jogos_entrar("busca")
+	else:
+		_play("back")
+
+
+func _busca_linhas() -> Array:
+	var l: Array = []
+	for r in BUSCA_TECLAS:
+		l.append(r)
+	return l
+
+
+func _busca_input() -> void:
+	# ◀▶▲▼ andam nas teclas; A digita; B apaga (com o campo vazio, fecha); Y ou Start mostram o resultado
+	var d := _nav_dir()
+	if d != hold_dir:
+		hold_dir = d
+		if d != Vector2i.ZERO:
+			var rows := BUSCA_TECLAS.size() + 1
+			busca_sel.y = wrapi(busca_sel.y + d.y, 0, rows)
+			var cols := 3 if busca_sel.y == BUSCA_TECLAS.size() else 10
+			busca_sel.x = wrapi(busca_sel.x + d.x, 0, cols) if d.x != 0 else mini(busca_sel.x, cols - 1)
+			_play("tick")
+	if Input.is_action_just_pressed("sky_accept"):
+		if busca_sel.y < BUSCA_TECLAS.size():
+			busca_txt += str(BUSCA_TECLAS[busca_sel.y])[busca_sel.x]
+			_play("tick")
+		else:
+			match busca_sel.x:
+				0:
+					busca_txt += " "
+				1:
+					busca_txt = busca_txt.substr(0, maxi(0, busca_txt.length() - 1))
+				2:
+					_busca_fechar(true)
+	elif Input.is_action_just_pressed("sky_back"):
+		if busca_txt == "":
+			_busca_fechar(false)
+		else:
+			busca_txt = busca_txt.substr(0, busca_txt.length() - 1)
+			_play("back")
+	elif Input.is_action_just_pressed("sky_menu"):
+		_busca_fechar(true)
+
+
+func _busca_tecla(ev: InputEventKey) -> bool:
+	# teclado físico: letras e números digitam direto; Backspace apaga; Enter mostra; Esc fecha
+	if not busca_open or not ev.pressed or ev.echo:
+		return false
+	match ev.keycode:
+		KEY_BACKSPACE:
+			busca_txt = busca_txt.substr(0, maxi(0, busca_txt.length() - 1))
+			return true
+		KEY_ENTER, KEY_KP_ENTER:
+			_busca_fechar(true)
+			return true
+		KEY_ESCAPE:
+			_busca_fechar(false)
+			return true
+	if ev.unicode >= 32 and ev.unicode < 0x2000:
+		busca_txt += String.chr(ev.unicode).to_upper()
+		return true
+	return false
+
+
+func _draw_busca(w: float, h: float) -> void:
+	var e := busca_t * busca_t * (3.0 - 2.0 * busca_t)
+	if e <= 0.0:
+		return
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.62 * e))
+	var pw := minf(1080.0, w - 96.0)
+	var ph := 440.0
+	var p := Rect2((w - pw) / 2.0, (h - ph) / 2.0 + (1.0 - e) * 30.0, pw, ph)
+	_rrect(Rect2(p.position + Vector2(0, 12), p.size), Color(0, 0, 0, 0.45 * e), 24)
+	_rrect(p, Color(Color("0b1020"), 0.97 * e), 22, Color(accent, 0.55 * e), 1)
+	_icon("search", Vector2(p.position.x + 44, p.position.y + 46), 26.0, Color(accent, e))
+	_text("Buscar jogos", Vector2(p.position.x + 70, p.position.y + 55), 24, Color(WHITE, e), true)
+	var res := _busca_resultado(busca_txt)
+	var rt := ("%d resultado%s" % [res.size(), "" if res.size() == 1 else "s"]) if busca_txt.strip_edges() != "" else \
+		"%d jogos em todas as plataformas" % jogos_todos.size()
+	_text(rt, Vector2(p.position.x, p.position.y + 55), 15, Color(MUTED, e), false, p.size.x - 40, HORIZONTAL_ALIGNMENT_RIGHT)
+	# campo de texto
+	var campo := Rect2(p.position.x + 36, p.position.y + 82, p.size.x * 0.56 - 36, 50)
+	_rrect(campo, Color(1, 1, 1, 0.07 * e), 14, Color(accent, 0.8 * e), 2)
+	var cursor := "|" if fmod(t, 1.0) < 0.55 else " "
+	_text((busca_txt if busca_txt != "" else "") + cursor, Vector2(campo.position.x + 18, campo.position.y + 33), 22,
+		Color(WHITE, e), true, campo.size.x - 30)
+	if busca_txt == "":
+		_text("Digite o nome do jogo", Vector2(campo.position.x + 30, campo.position.y + 33), 19, Color(DIM, e))
+	# teclas
+	var kx := campo.position.x
+	var ky := campo.end.y + 22.0
+	var kw := (campo.size.x - 9 * 6.0) / 10.0
+	var kh := 40.0
+	for ry in BUSCA_TECLAS.size():
+		var linha: String = BUSCA_TECLAS[ry]
+		for cx in linha.length():
+			var on := busca_sel == Vector2i(cx, ry)
+			var kr := Rect2(kx + cx * (kw + 6.0), ky + ry * (kh + 6.0), kw, kh)
+			_rrect(kr, Color(accent, e) if on else Color(1, 1, 1, 0.08 * e), 10)
+			_text(linha[cx], Vector2(kr.position.x, kr.position.y + 27), 18,
+				Color(Color("0a0f1c") if on else WHITE, e), true, kw, HORIZONTAL_ALIGNMENT_CENTER)
+	var ly := ky + BUSCA_TECLAS.size() * (kh + 6.0)
+	var esp := ["Espaço", "Apagar", "Ver resultado"]
+	var bw := (campo.size.x - 12.0) / 3.0
+	for k in 3:
+		var on := busca_sel == Vector2i(k, BUSCA_TECLAS.size())
+		var br := Rect2(kx + k * (bw + 6.0), ly, bw, kh)
+		_rrect(br, Color(accent, e) if on else Color(1, 1, 1, 0.08 * e), 10)
+		_text(esp[k], Vector2(br.position.x, br.position.y + 26), 16, Color(Color("0a0f1c") if on else WHITE, e), on,
+			bw, HORIZONTAL_ALIGNMENT_CENTER)
+	# prévia dos resultados à direita
+	var rx := p.position.x + p.size.x * 0.56 + 28.0
+	var rw := p.end.x - rx - 36.0
+	var yy := p.position.y + 100.0
+	for k in mini(res.size(), 7):
+		var it: Dictionary = res[k]
+		var cr := Rect2(rx, yy, 30, 40)
+		if it.get("cover") is Texture2D:
+			_draw_cover(it["cover"], cr, e)
+		else:
+			_rrect(cr, Color(Color(it.get("color", accent)).darkened(0.4), e), 5)
+		var sid := str(it.get("game", {}).get("sys", ""))
+		_text(_fit(str(it.get("title", "")), 17, rw - 110, true), Vector2(rx + 44, yy + 26), 17, Color(WHITE, e), true)
+		_text(str(ROM_SYSTEMS[sid]["badge"]) if ROM_SYSTEMS.has(sid) else "SkyStation", Vector2(rx, yy + 26), 13,
+			Color(MUTED, e), true, rw, HORIZONTAL_ALIGNMENT_RIGHT)
+		yy += 48.0
+	if res.size() > 7:
+		_text("+ %d" % (res.size() - 7), Vector2(rx + 44, yy + 20), 15, Color(MUTED, e))
+	_store_dicas([["A", "Digitar"], ["B", "Apagar"], ["Y", "Ver resultado"]], p.end.x - 36.0, p.end.y - 26.0, e)
