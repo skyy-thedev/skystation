@@ -62,6 +62,8 @@ jobs:
         run: /usr/bin/python3 console/tests/teste-potencia.py
       - name: Som no alto-falante do controle (sky-controle-som)
         run: /usr/bin/python3 console/tests/teste-controle-som.py
+      - name: Armazenamento detalhado e comando sky (17/dez)
+        run: /usr/bin/python3 console/tests/teste-armazenamento.py
       - name: Desenho do menu (conversa e teclado)
         run: |
           mkdir -p imagens

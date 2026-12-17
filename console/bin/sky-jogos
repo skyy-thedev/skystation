@@ -6,6 +6,8 @@
                                        -> move o jogo inteiro (.cue + .bin, .m3u + discos, capa);
                                           imprime {"p": 0.0..1.0} durante a cópia e {"ok": ...} no fim
   sky-jogos apagar <arquivo>           -> apaga o jogo inteiro (mesmos arquivos)
+  sky-jogos detalhe                    -> 17/dez: cada plataforma com seus jogos e o tamanho de cada um, mais os
+                                          apps (os da SkyStore podem ser removidos pela tela Armazenamento)
   sky-jogos compactar <arquivo>        -> converte .cue/.iso para .chd (chdman), confere e apaga o original
   sky-jogos copiar-disco <interno|skyroms>
                                        -> copia o disco do leitor (Fase 6.0): PS2 vira .iso;
@@ -772,6 +774,148 @@ def uso():
     out(res)
 
 
+# ---------------------------------------------------------------- 17/dez: armazenamento detalhado
+NOMES_SISTEMA = {
+    "ps1": "PlayStation", "ps2": "PlayStation 2", "ps3": "PlayStation 3", "ps4": "PlayStation 4",
+    "psp": "PlayStation Portable", "vita": "PS Vita", "snes": "Super Nintendo", "n64": "Nintendo 64",
+    "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "switch": "Switch", "nes": "NES", "gb": "Game Boy",
+    "gba": "Game Boy Advance", "nds": "Nintendo DS", "3ds": "Nintendo 3DS", "md": "Mega Drive", "saturn": "Saturn",
+    "dc": "Dreamcast", "xbox": "Xbox", "x360": "Xbox 360",
+}
+EXT_JOGO = {"cue", "chd", "pbp", "m3u", "iso", "img", "bin", "cso", "gz", "sfc", "smc", "z64", "n64", "v64", "rvz",
+            "gcm", "wbfs", "nkit", "wia", "ciso", "xex", "god", "zar", "nds", "3ds", "cia", "cci", "gba", "gb", "gbc",
+            "nes", "md", "gen", "smd", "sms", "gdi", "cdi", "xci", "nsp", "wua", "wux", "rpx", "vpk", "pkg", "xiso", "elf"}
+BASES_ROMS = [INTERNO, SKYROMS, "/mnt/skystation/roms"]
+APPS_SISTEMA = [   # [nome, pastas que ele ocupa]
+    ("Steam", [os.path.join(HOME, ".var/app/com.valvesoftware.Steam"), "/var/lib/flatpak/app/com.valvesoftware.Steam"]),
+    ("Heroic", [os.path.join(HOME, ".var/app/com.heroicgameslauncher.hgl"), "/var/lib/flatpak/app/com.heroicgameslauncher.hgl"]),
+    ("GeForce Now", [os.path.join(HOME, ".var/app/com.nvidia.geforcenow"), "/var/lib/flatpak/app/com.nvidia.geforcenow"]),
+    ("RPCS3 (PS3)", ["/opt/rpcs3"]), ("PCSX2 (PS2)", ["/opt/pcsx2"]), ("Cemu (Wii U)", ["/opt/cemu"]),
+    ("Vita3K (PS Vita)", ["/opt/vita3k"]), ("shadPS4 (PS4)", ["/opt/shadps4"]), ("xemu (Xbox)", ["/opt/xemu"]),
+    ("Xenia (Xbox 360)", ["/opt/xenia", "/opt/xenia-edge"]), ("Moonlight", ["/opt/moonlight"]),
+    ("RetroArch e núcleos", [os.path.join(HOME, ".config/retroarch/cores"), "/usr/lib/libretro"]),
+]
+
+
+def _referenciados(pasta, nomes):
+    """Arquivos citados por .cue/.m3u/.gdi da pasta (faixas): contam dentro do jogo, não como jogo."""
+    ref = set()
+    for n in nomes:
+        if n.rsplit(".", 1)[-1].lower() in ("cue", "m3u", "gdi"):
+            for f in game_files(os.path.join(pasta, n))[1:]:
+                ref.add(os.path.normpath(f))
+    return ref
+
+
+def _tamanho_jogo(caminho):
+    if os.path.isdir(caminho):
+        return _du(caminho)
+    t = 0
+    for f in game_files(caminho):
+        try:
+            t += os.path.getsize(f)
+        except OSError:
+            pass
+    return t
+
+
+def _onde(caminho):
+    if caminho.startswith(INTERNO + "/"):
+        return "interno"
+    if caminho.startswith(SKYROMS + "/"):
+        return "skyroms"
+    return "hd"
+
+
+def _nome_jogo(caminho):
+    n = os.path.basename(caminho.rstrip("/"))
+    if not os.path.isdir(caminho):
+        n = n.rsplit(".", 1)[0]
+    return re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", n).strip() or n
+
+
+def _jogos_da_pasta(sis, pasta, vistos):
+    out = []
+    try:
+        nomes = sorted(os.listdir(pasta))
+    except OSError:
+        return out
+    ref = _referenciados(pasta, nomes)
+    for n in nomes:
+        c = os.path.join(pasta, n)
+        if n.startswith(".") or n == "covers" or os.path.normpath(c) in ref:
+            continue
+        if os.path.isdir(c):
+            if sis in ("ps3", "ps4", "wiiu"):
+                cand = [c]
+            else:   # jogo com pasta própria (Dreamcast .gdi + faixas…): o arquivo principal de dentro
+                try:
+                    dentro = sorted(os.listdir(c))
+                except OSError:
+                    continue
+                r2 = _referenciados(c, dentro)
+                cand = [os.path.join(c, x) for x in dentro if x.rsplit(".", 1)[-1].lower() in EXT_JOGO
+                        and os.path.normpath(os.path.join(c, x)) not in r2]
+        elif n.rsplit(".", 1)[-1].lower() in EXT_JOGO:
+            cand = [c]
+        else:
+            continue
+        for j in cand:
+            real = os.path.realpath(j)
+            if real in vistos:
+                continue
+            vistos.add(real)
+            out.append({"nome": _nome_jogo(j), "caminho": j, "tamanho": _tamanho_jogo(j), "onde": _onde(j)})
+    return out
+
+
+def detalhe():
+    u = shutil.disk_usage("/")
+    plats = {}
+    vistos = set()
+    for base in BASES_ROMS:
+        if base != INTERNO and not mounted(base) and not os.path.isdir(base):
+            continue
+        try:
+            pastas = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for p in pastas:
+            sis = sistema_da_pasta(p)
+            if not sis:
+                continue
+            jogos = _jogos_da_pasta(sis, os.path.join(base, p), vistos)
+            if jogos:
+                plats.setdefault(sis, []).extend(jogos)
+    plataformas = []
+    for sis, jogos in plats.items():
+        jogos.sort(key=lambda j: -j["tamanho"])
+        plataformas.append({"id": sis, "nome": NOMES_SISTEMA.get(sis, sis.upper()), "n": len(jogos),
+                            "tamanho": sum(j["tamanho"] for j in jogos), "jogos": jogos})
+    plataformas.sort(key=lambda p: -p["tamanho"])
+    apps = []
+    try:
+        with open(os.path.join(HOME, "skystation/loja/instalados.json")) as f:
+            inst = json.load(f)
+    except (OSError, ValueError):
+        inst = {}
+    for slug, d in (inst.items() if isinstance(inst, dict) else []):
+        pasta = os.path.join(HOME, "skystation/games", slug)
+        apps.append({"nome": (d or {}).get("nome", slug), "slug": slug, "caminho": pasta, "tamanho": _du(pasta),
+                     "tipo": "loja", "removivel": True})
+    for nome, pastas in APPS_SISTEMA:
+        t = sum(_du_rapido(p) for p in pastas)
+        if t > 0:
+            apps.append({"nome": nome, "slug": "", "caminho": next((p for p in pastas if os.path.exists(p)), ""),
+                         "tamanho": t, "tipo": "sistema", "removivel": False})
+    apps.sort(key=lambda a: -a["tamanho"])
+    res = {"ok": True, "total": u.total, "livre": u.free, "plataformas": plataformas, "apps": apps, "skyroms": None}
+    if mounted(SKYROMS):
+        s2 = shutil.disk_usage(SKYROMS)
+        res["skyroms"] = {"total": s2.total, "livre": s2.free}
+    out(res)
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -782,6 +926,8 @@ def main():
         conferir(a[1])
     elif a[0] == "uso":
         uso()
+    elif a[0] == "detalhe":
+        detalhe()
     elif a[0] == "limpar":
         limpar()
     elif a[0] == "mover" and len(a) == 3:

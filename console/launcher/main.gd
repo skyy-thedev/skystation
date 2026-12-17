@@ -392,6 +392,15 @@ var recv_poll: float = 0.0
 var central: Dictionary = {}     # estado do serviço: ip, pin, qr, recebendo, log
 var central_on: bool = false
 var storage_data: Dictionary = {}   # tela Armazenamento (vazio = fechada)
+# 17/dez: Armazenamento detalhado, como "Adicionar ou remover programas": plataformas abrem a lista dos jogos
+var st_sel: int = 0
+var st_rol: float = 0.0
+var st_abertos: Dictionary = {}     # id da plataforma (ou "apps") -> aberta
+var st_conf: Dictionary = {}        # confirmação de exclusão aberta: {nome, tamanho, tipo, alvo}
+var st_conf_sel: int = 0            # 0 = Cancelar (padrão), 1 = Apagar
+var st_pasta: String = ""           # janela de pasta: "" = fechada, "*" = lista das pastas de jogos
+var st_pasta_itens: Array = []
+var st_pasta_sel: int = 0
 var job_thread: Thread = null
 var job_cancel_hint: bool = false
 var confirm_delete: bool = false
@@ -852,11 +861,7 @@ func _handle_input(delta: float) -> void:
 			_close_receive()
 		return
 	if not storage_data.is_empty():
-		if Input.is_action_just_pressed("sky_accept") and not bool(storage_data.get("limpando", false)):
-			_liberar_espaco()   # 13.47
-		elif Input.is_action_just_pressed("sky_back"):
-			storage_data = {}
-			_play("back")
+		_storage_input()
 		return
 	if not picker.is_empty():
 		if Input.is_action_just_pressed("sky_accept"):
@@ -4112,15 +4117,23 @@ const STORAGE_COLORS := ["#8b7cf6", "#4f8cff", "#b06cf0", "#3fbf6b", "#ffb347", 
 
 func _open_storage() -> void:
 	# 13.47: medir as pastas grandes (Flatpak, Steam) leva alguns segundos: em segundo plano, sem travar o menu
+	# 17/dez: "detalhe" traz cada plataforma com seus jogos e o tamanho de cada um, e os apps
 	busy_msg = "Medindo o espaço…"
-	_bg(_run_json.bind(SKY_BIN + "/sky-jogos", ["uso"]), func(d):
+	_bg(_run_json.bind(SKY_BIN + "/sky-jogos", ["detalhe"]), func(d):
 		busy_msg = ""
 		if typeof(d) != TYPE_DICTIONARY or not d.get("ok", false):
 			_refresh_status()
 			_toast(disk_detail, 4.0, "drive")
 			return
+		var reabrir := not storage_data.is_empty()
 		storage_data = d
-		_play("accept"))
+		if not reabrir:
+			st_sel = 0
+			st_rol = 0.0
+			st_abertos = {}
+			st_pasta = ""
+			_play("accept")
+		st_sel = clampi(st_sel, 0, maxi(0, _st_linhas().size() - 1)))
 
 
 func _liberar_espaco() -> void:
@@ -4130,8 +4143,207 @@ func _liberar_espaco() -> void:
 		var lib := float(r.get("liberado", 0)) if typeof(r) == TYPE_DICTIONARY else 0.0
 		var sis := str(r.get("sistema", "")) if typeof(r) == TYPE_DICTIONARY else ""
 		_toast("Liberados %s agora%s" % [_gb(lib), ("; o sistema limpa " + sis + " em segundo plano") if sis != "" else ""], 6.0, "drive")
-		storage_data = {}
+		storage_data.erase("limpando")
 		_open_storage())
+
+
+func _st_terminal() -> bool:
+	return estilo == "terminal"
+
+
+func _st_linhas() -> Array:
+	var out: Array = []
+	out.append({"tipo": "acao", "acao": "pasta", "nome": "Abrir no terminal" if _st_terminal() else "Abrir as pastas dos jogos",
+		"sub": "comando sky no lugar do sudo" if _st_terminal() else "ver os arquivos como numa janela de pastas"})
+	out.append({"tipo": "acao", "acao": "liberar", "nome": "Liberar espaço",
+		"sub": "caches, downloads pela metade e registros antigos"})
+	for p in storage_data.get("plataformas", []):
+		var aberta := bool(st_abertos.get(str(p.get("id", "")), false))
+		out.append({"tipo": "plat", "id": str(p.get("id", "")), "nome": str(p.get("nome", "")), "n": int(p.get("n", 0)),
+			"tamanho": float(p.get("tamanho", 0)), "aberta": aberta})
+		if aberta:
+			for j in p.get("jogos", []):
+				out.append({"tipo": "jogo", "nome": str(j.get("nome", "")), "tamanho": float(j.get("tamanho", 0)),
+					"alvo": str(j.get("caminho", "")), "onde": str(j.get("onde", ""))})
+	var apps: Array = storage_data.get("apps", [])
+	if not apps.is_empty():
+		var tot := 0.0
+		for a in apps:
+			tot += float(a.get("tamanho", 0))
+		var aberta := bool(st_abertos.get("apps", false))
+		out.append({"tipo": "plat", "id": "apps", "nome": "Apps e emuladores", "n": apps.size(), "tamanho": tot, "aberta": aberta})
+		if aberta:
+			for a in apps:
+				out.append({"tipo": "app", "nome": str(a.get("nome", "")), "tamanho": float(a.get("tamanho", 0)),
+					"alvo": str(a.get("slug", "")), "removivel": bool(a.get("removivel", false))})
+	return out
+
+
+func _st_pedir_exclusao(l: Dictionary) -> void:
+	if l.get("tipo", "") == "app" and not bool(l.get("removivel", false)):
+		_toast(str(l.get("nome", "")) + " vem com o sistema: não dá para remover por aqui", 4.0, "drive")
+		_play("back")
+		return
+	st_conf = {"nome": str(l.get("nome", "")), "tamanho": float(l.get("tamanho", 0)), "tipo": str(l.get("tipo", "")),
+		"alvo": str(l.get("alvo", ""))}
+	st_conf_sel = 0   # Cancelar vem marcado: apagar precisa de um movimento a mais
+	_play("move")
+
+
+func _st_apagar() -> void:
+	var c := st_conf
+	st_conf = {}
+	if c.get("alvo", "") == "":
+		return
+	storage_data["limpando"] = true
+	_play("accept")
+	var args: Array = ["remover", c["alvo"]] if c["tipo"] == "app" else ["apagar", c["alvo"]]
+	var prog := SKY_BIN + ("/sky-store" if c["tipo"] == "app" else "/sky-jogos")
+	_bg(_run_json.bind(prog, args), func(r):
+		storage_data.erase("limpando")
+		if typeof(r) == TYPE_DICTIONARY and r.get("ok", false):
+			_toast("%s apagado (%s liberados)" % [c["nome"], _gb(c["tamanho"])], 4.0, "drive")
+			_reload_games()
+		else:
+			var err := str(r.get("error", r.get("erro", ""))) if typeof(r) == TYPE_DICTIONARY else ""
+			_toast("Não apagou %s%s" % [c["nome"], (": " + err) if err != "" else ""], 5.0, "drive")
+		if st_pasta != "":
+			_st_pasta_ler()
+		_open_storage())
+
+
+func _st_raizes() -> Array:
+	var out: Array = []
+	for r in [home_dir.path_join("skystation/roms"), "/mnt/skyroms", "/mnt/skystation/roms", home_dir.path_join("skystation/games")]:
+		if DirAccess.dir_exists_absolute(r):
+			out.append(r)
+	return out
+
+
+func _st_pasta_ler() -> void:
+	st_pasta_itens = []
+	if st_pasta == "*":
+		for r in _st_raizes():
+			st_pasta_itens.append({"nome": r, "caminho": r, "pasta": true, "tamanho": 0.0})
+	else:
+		var d := DirAccess.open(st_pasta)
+		if d != null:
+			var pastas: Array = []
+			var arqs: Array = []
+			for n in d.get_directories():
+				if not n.begins_with("."):
+					pastas.append({"nome": n, "caminho": st_pasta.path_join(n), "pasta": true, "tamanho": 0.0})
+			for n in d.get_files():
+				if not n.begins_with("."):
+					var f := FileAccess.open(st_pasta.path_join(n), FileAccess.READ)
+					arqs.append({"nome": n, "caminho": st_pasta.path_join(n), "pasta": false,
+						"tamanho": float(f.get_length()) if f != null else 0.0})
+			st_pasta_itens = pastas + arqs
+	st_pasta_sel = clampi(st_pasta_sel, 0, maxi(0, st_pasta_itens.size() - 1))
+
+
+func _st_abrir_pasta() -> void:
+	if _st_terminal():
+		var term := "/opt/skystation/bin/sky-terminal"
+		if not FileAccess.file_exists(term):
+			_toast("Terminal não instalado para esta sessão: Sistema → Atualizar o SkyStation", 4.0)
+			return
+		storage_data = {}
+		_launch({"id": "terminal", "dir": home_dir, "exec": term + " --rodar " + SKY_BIN + "/sky shell",
+			"title": "Terminal", "type": "app", "sys": ""})
+		return
+	st_pasta = "*"
+	st_pasta_sel = 0
+	_st_pasta_ler()
+	_play("accept")
+
+
+func _storage_input() -> void:
+	if bool(storage_data.get("limpando", false)):
+		return
+	if not st_conf.is_empty():
+		if Input.is_action_just_pressed("sky_left") or Input.is_action_just_pressed("sky_right"):
+			st_conf_sel = 1 - st_conf_sel
+			_play("move")
+		elif Input.is_action_just_pressed("sky_accept"):
+			if st_conf_sel == 1:
+				_st_apagar()
+			else:
+				st_conf = {}
+				_play("back")
+		elif Input.is_action_just_pressed("sky_back"):
+			st_conf = {}
+			_play("back")
+		return
+	if st_pasta != "":
+		var n := st_pasta_itens.size()
+		if Input.is_action_just_pressed("sky_up") and n > 0:
+			st_pasta_sel = (st_pasta_sel - 1 + n) % n
+			_play("move")
+		elif Input.is_action_just_pressed("sky_down") and n > 0:
+			st_pasta_sel = (st_pasta_sel + 1) % n
+			_play("move")
+		elif Input.is_action_just_pressed("sky_accept") and n > 0:
+			var it: Dictionary = st_pasta_itens[st_pasta_sel]
+			if it["pasta"]:
+				st_pasta = str(it["caminho"])
+				st_pasta_sel = 0
+				_st_pasta_ler()
+				_play("accept")
+		elif Input.is_action_just_pressed("sky_x") and n > 0:
+			var it: Dictionary = st_pasta_itens[st_pasta_sel]
+			if st_pasta == "*" or it["pasta"]:
+				_toast("Pastas não são apagadas daqui: escolha o arquivo do jogo", 3.0, "drive")
+			else:
+				_st_pedir_exclusao({"tipo": "jogo", "nome": str(it["nome"]), "tamanho": float(it["tamanho"]), "alvo": str(it["caminho"])})
+		elif Input.is_action_just_pressed("sky_back"):
+			if st_pasta == "*":
+				st_pasta = ""
+			elif _st_raizes().has(st_pasta):
+				st_pasta = "*"
+				st_pasta_sel = 0
+				_st_pasta_ler()
+			else:
+				st_pasta = st_pasta.get_base_dir()
+				st_pasta_sel = 0
+				_st_pasta_ler()
+			_play("back")
+		return
+	var linhas := _st_linhas()
+	var n := linhas.size()
+	if Input.is_action_just_pressed("sky_up"):
+		st_sel = (st_sel - 1 + n) % n
+		_play("move")
+	elif Input.is_action_just_pressed("sky_down"):
+		st_sel = (st_sel + 1) % n
+		_play("move")
+	elif Input.is_action_just_pressed("sky_menu"):
+		_liberar_espaco()
+	elif Input.is_action_just_pressed("sky_accept") or Input.is_action_just_pressed("sky_x"):
+		var l: Dictionary = linhas[st_sel]
+		match str(l["tipo"]):
+			"acao":
+				if l["acao"] == "pasta":
+					_st_abrir_pasta()
+				else:
+					_liberar_espaco()
+			"plat":
+				st_abertos[l["id"]] = not bool(l["aberta"])
+				_play("accept")
+			_:
+				_st_pedir_exclusao(l)
+	elif Input.is_action_just_pressed("sky_back"):
+		var l: Dictionary = linhas[st_sel]
+		if l["tipo"] in ["jogo", "app"]:   # B dentro da lista fecha a plataforma e volta para ela
+			for i in range(st_sel, -1, -1):
+				if linhas[i]["tipo"] == "plat":
+					st_abertos[linhas[i]["id"]] = false
+					st_sel = i
+					break
+		else:
+			storage_data = {}
+			st_conf = {}
+		_play("back")
 
 
 func _gb(b: float) -> String:
@@ -4139,49 +4351,152 @@ func _gb(b: float) -> String:
 
 
 func _draw_storage(w: float, h: float) -> void:
-	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.55))
-	var r := Rect2(w * 0.12, h * 0.14, w * 0.76, h * 0.72)
-	_rrect(r, Color(palette[1].darkened(0.3), 0.94), 22, Color(accent, 0.45), 1)
-	var x := r.position.x + 48.0
-	var y := r.position.y + 62.0
-	var bw := r.size.x - 96.0
-	_icon("drive", Vector2(x + 14, y - 12), 34.0, accent)
-	_text("Armazenamento", Vector2(x + 48, y), 26, WHITE, true)
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.62))
+	var term := _st_terminal()
+	var r := Rect2(w * 0.08, h * 0.07, w * 0.84, h * 0.86)
+	var fundo := Color(0.02, 0.06, 0.03, 0.97) if term else Color(palette[1].darkened(0.3), 0.95)
+	_rrect(r, fundo, 4 if term else 22, Color(accent, 0.5), 1)
+	var x := r.position.x + 44.0
+	var y := r.position.y + 56.0
+	var bw := r.size.x - 88.0
+	_icon("drive", Vector2(x + 14, y - 12), 32.0, accent)
+	_text("Armazenamento" if not term else "sky@skystation:~$ sky espaco", Vector2(x + 46, y), 24, WHITE if not term else accent, true)
 	var total := float(storage_data.get("total", 1))
 	var free := float(storage_data.get("livre", 0))
-	y += 50.0
-	_text("Console:  %s livres de %s" % [_gb(free), _gb(total)], Vector2(x, y), 20, WHITE)
-	y += 18.0
-	_rrect(Rect2(x, y, bw, 26), Color(1, 1, 1, 0.08), 8)
-	var items: Array = storage_data.get("itens", [])
+	_text("%s livres de %s" % [_gb(free), _gb(total)], Vector2(r.end.x - 44 - 420, y), 18, MUTED, false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+	y += 22.0
+	# barra: cada plataforma com a sua cor, depois os apps
+	_rrect(Rect2(x, y, bw, 16), Color(1, 1, 1, 0.08), 3 if term else 8)
+	var segs: Array = []
+	for p in storage_data.get("plataformas", []):
+		segs.append(float(p.get("tamanho", 0)))
+	var tot_apps := 0.0
+	for a in storage_data.get("apps", []):
+		tot_apps += float(a.get("tamanho", 0))
+	segs.append(tot_apps)
 	var px := x
-	for i in items.size():
-		var seg := bw * float(items[i][1]) / total
+	for i in segs.size():
+		var seg := bw * float(segs[i]) / maxf(total, 1.0)
 		if seg >= 1.0:
-			_cv.draw_rect(Rect2(px, y, seg, 26), Color.from_string(STORAGE_COLORS[i % STORAGE_COLORS.size()], WHITE))
+			_cv.draw_rect(Rect2(px, y, seg, 16), Color.from_string(STORAGE_COLORS[i % STORAGE_COLORS.size()], WHITE))
 		px += seg
-	y += 58.0
-	for i in items.size():
-		var col := Color.from_string(STORAGE_COLORS[i % STORAGE_COLORS.size()], WHITE)
-		var cx := x + (i % 2) * bw * 0.5
-		_cv.draw_rect(Rect2(cx, y - 14, 14, 14), col)
-		_text("%s   %s" % [str(items[i][0]), _gb(float(items[i][1]))], Vector2(cx + 26, y), 18, MUTED)
-		if i % 2 == 1 or i == items.size() - 1:
-			y += 32.0
 	var sk = storage_data.get("skyroms")
+	y += 16.0
 	if typeof(sk) == TYPE_DICTIONARY:
-		y += 22.0
-		var st := float(sk.get("total", 1))
-		var sf := float(sk.get("livre", 0))
-		_text("%s:  %s livres de %s%s" % ["HD (pasta SKYROMS)" if skyroms_hd else "Pendrive SKYROMS", _gb(sf), _gb(st),
-			"" if skyroms_rw else "  ·  só leitura"], Vector2(x, y), 20, WHITE)
-		y += 18.0
-		_rrect(Rect2(x, y, bw, 18), Color(1, 1, 1, 0.08), 6)
-		_cv.draw_rect(Rect2(x, y, bw * (st - sf) / st, 18), accent)
-	if bool(storage_data.get("limpando", false)):
-		_text("Liberando espaço…", Vector2(x, r.end.y - 28), 15, accent.lightened(0.3))
+		_text("%s: %s livres de %s%s" % ["HD (SKYROMS)" if skyroms_hd else "Pendrive SKYROMS", _gb(float(sk.get("livre", 0))),
+			_gb(float(sk.get("total", 1))), "" if skyroms_rw else " · só leitura"], Vector2(x, y + 24), 15, DIM)
+		y += 12.0
+	y += 30.0
+	if st_pasta != "":
+		_draw_storage_pasta(Rect2(x, y, bw, r.end.y - y - 52), term)
 	else:
-		_text("A  liberar espaço (caches, downloads pela metade, registros)      B  fechar", Vector2(x, r.end.y - 28), 15, DIM)
+		_draw_storage_lista(Rect2(x, y, bw, r.end.y - y - 52), term)
+	var dica := ""
+	if bool(storage_data.get("limpando", false)):
+		dica = "Um momento…"
+	elif not st_conf.is_empty():
+		dica = "◀ ▶ escolher      A confirmar      B cancelar"
+	elif st_pasta != "":
+		dica = "A abrir pasta      X apagar o jogo selecionado      B voltar"
+	else:
+		dica = "A abrir / apagar      Y liberar espaço      B voltar"
+	_text(dica, Vector2(x, r.end.y - 22), 15, accent.lightened(0.3) if storage_data.get("limpando", false) else DIM)
+	if not st_conf.is_empty():
+		_draw_storage_conf(w, h, term)
+
+
+func _draw_storage_lista(area: Rect2, term: bool) -> void:
+	var linhas := _st_linhas()
+	var lh := 44.0
+	var vis := maxi(1, int(area.size.y / lh))
+	var alvo := clampf(float(st_sel) - float(vis) * 0.5 + 1.0, 0.0, maxf(0.0, float(linhas.size() - vis)))
+	st_rol = lerpf(st_rol, alvo, 0.35)
+	var ini := int(floor(st_rol))
+	var cor_i := 0
+	var cores: Dictionary = {}
+	for l in linhas:
+		if l["tipo"] == "plat":
+			cores[l["id"]] = Color.from_string(STORAGE_COLORS[cor_i % STORAGE_COLORS.size()], WHITE)
+			cor_i += 1
+	for i in range(ini, mini(linhas.size(), ini + vis + 1)):
+		var l: Dictionary = linhas[i]
+		var y := area.position.y + (float(i) - st_rol) * lh
+		if y < area.position.y - 4 or y + lh > area.end.y + 6:
+			continue
+		var sel := i == st_sel
+		var rr := Rect2(area.position.x - 12, y, area.size.x + 24, lh - 6)
+		if sel:
+			_rrect(rr, Color(accent, 0.22), 2 if term else 12, Color(accent, 0.7), 1)
+		var ty := y + 26.0
+		match str(l["tipo"]):
+			"acao":
+				_icon("drive" if l["acao"] == "pasta" else "trash", Vector2(area.position.x + 10, ty - 8), 20.0, accent)
+				_text(str(l["nome"]), Vector2(area.position.x + 34, ty), 18, WHITE, sel)
+				_text(str(l["sub"]), Vector2(area.end.x - 420, ty), 14, DIM, false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+			"plat":
+				var c: Color = cores.get(l["id"], accent)
+				_rrect(Rect2(area.position.x, ty - 13, 14, 14), c, 1 if term else 4)
+				_text(("▾ " if l["aberta"] else "▸ ") + str(l["nome"]), Vector2(area.position.x + 24, ty), 19, WHITE, true)
+				var qtd := "%d %s" % [l["n"], ("app(s)" if l["id"] == "apps" else ("jogo" if l["n"] == 1 else "jogos"))]
+				_text(qtd, Vector2(area.end.x - 150 - 420, ty), 15, MUTED, false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+				_text(_gb(l["tamanho"]), Vector2(area.end.x - 420, ty), 18, WHITE, true, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+			_:
+				var nome := str(l["nome"])
+				_text(nome, Vector2(area.position.x + 46, ty), 17, WHITE if sel else MUTED, false, area.size.x - 330)
+				var extra := ""
+				if l["tipo"] == "jogo":
+					extra = {"skyroms": "SKYROMS", "hd": "HD"}.get(str(l.get("onde", "")), "")
+				elif not bool(l.get("removivel", false)):
+					extra = "do sistema"
+				if extra != "":
+					_text(extra, Vector2(area.end.x - 150 - 420, ty), 13, DIM, false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+				_text(_gb(l["tamanho"]), Vector2(area.end.x - 420, ty), 16, MUTED, false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+				if sel and (l["tipo"] == "jogo" or bool(l.get("removivel", false))):
+					_text("A apagar", Vector2(area.end.x - 230 - 420, ty), 13, accent.lightened(0.2), false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+
+
+func _draw_storage_pasta(area: Rect2, term: bool) -> void:
+	var titulo := "Pastas dos jogos" if st_pasta == "*" else st_pasta
+	_text(titulo, Vector2(area.position.x, area.position.y + 6), 16, accent.lightened(0.2), true, area.size.x)
+	var lh := 36.0
+	var y0 := area.position.y + 22.0
+	var vis := maxi(1, int((area.size.y - 22.0) / lh))
+	var ini := clampi(st_pasta_sel - vis / 2, 0, maxi(0, st_pasta_itens.size() - vis))
+	if st_pasta_itens.is_empty():
+		_text("Pasta vazia", Vector2(area.position.x, y0 + 30), 16, DIM)
+	for i in range(ini, mini(st_pasta_itens.size(), ini + vis)):
+		var it: Dictionary = st_pasta_itens[i]
+		var y := y0 + float(i - ini) * lh
+		if i == st_pasta_sel:
+			_rrect(Rect2(area.position.x - 12, y, area.size.x + 24, lh - 4), Color(accent, 0.22), 2 if term else 10, Color(accent, 0.6), 1)
+		_icon("drive" if it["pasta"] else "pad", Vector2(area.position.x + 8, y + 15), 18.0, accent if it["pasta"] else MUTED)
+		_text(str(it["nome"]), Vector2(area.position.x + 30, y + 22), 16, WHITE, i == st_pasta_sel, area.size.x - 160)
+		if not it["pasta"]:
+			_text(_gb(float(it["tamanho"])), Vector2(area.end.x - 420, y + 22), 15, MUTED, false, 420, HORIZONTAL_ALIGNMENT_RIGHT)
+
+
+func _draw_storage_conf(w: float, h: float, term: bool) -> void:
+	_cv.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.45))
+	var r := Rect2(w * 0.5 - 330, h * 0.5 - 120, 660, 240)
+	_rrect(r, Color(0.02, 0.06, 0.03, 0.99) if term else Color(palette[1].darkened(0.45), 0.99), 4 if term else 20,
+		Color(Color("ff6b6b"), 0.7), 2)
+	var app: bool = st_conf.get("tipo", "") == "app"
+	var t1 := ("Remover " if app else "Apagar ") + str(st_conf.get("nome", "")) + "?"
+	if term:
+		t1 = "sky %s \"%s\"" % ["remover" if app else "apagar", str(st_conf.get("nome", ""))]
+	_text(t1, Vector2(r.position.x + 36, r.position.y + 56), 22, WHITE, true, r.size.x - 72)
+	_text("Libera %s. %s" % [_gb(float(st_conf.get("tamanho", 0))),
+		"O app sai do console; dá para instalar de novo pela SkyStore." if app else "Vai o jogo inteiro (faixas e capa juntas) e não dá para desfazer."],
+		Vector2(r.position.x + 36, r.position.y + 96), 16, MUTED, false, r.size.x - 72)
+	var bwid := 220.0
+	var by := r.end.y - 76
+	var nomes := ["Cancelar", "Remover" if app else "Apagar"]
+	for i in 2:
+		var br := Rect2(r.position.x + r.size.x * 0.5 - bwid - 12 + i * (bwid + 24), by, bwid, 48)
+		var on := i == st_conf_sel
+		var cor := Color("ff6b6b") if i == 1 else accent
+		_rrect(br, Color(cor, 0.85 if on else 0.12), 3 if term else 14, Color(cor, 0.9), 1)
+		_text(nomes[i], Vector2(br.position.x, br.position.y + 31), 18, WHITE, on, bwid, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 # ---------------------------------------------------------------- música ambiente
@@ -7418,14 +7733,18 @@ func _explorar_lista(sid: String) -> Array:
 			var it := _act(str(fr), "Franquia  ·  %d jogos  ·  %s" % [l.size(), _plataformas_txt(l)], "jogos:franquia:" + str(fr),
 				"pad", Color("7c3aed"))
 			it["cover"] = _capa_de(l)
-			it["empresa"] = "Franquia"
+			it["empresa"] = "Franquia · " + _plataformas_txt(l)
+			it["sistema"] = "franquia"   # sem capa baixada: caixa gerada com "Franquia" no topo
 			out.append(it)
 		var gn := generos.keys()
 		gn.sort_custom(func(x, y): return str(x).naturalnocasecmp_to(str(y)) < 0)
 		for ge in gn:
 			var n: int = generos[ge].size()
-			out.append(_act(str(ge), "Gênero  ·  %d jogo%s" % [n, "" if n == 1 else "s"], "jogos:genero:" + str(ge), "note",
-				Color("db2777")))
+			var gi := _act(str(ge), "Gênero  ·  %d jogo%s" % [n, "" if n == 1 else "s"], "jogos:genero:" + str(ge), "note",
+				Color("db2777"))
+			gi["empresa"] = "Gênero"
+			gi["sistema"] = "genero"
+			out.append(gi)
 		for tp in TIPOS_JOGO:
 			var l2 := _jogos_do_tipo(str(tp[0]))
 			if not l2.is_empty():
@@ -7624,7 +7943,7 @@ func _draw_busca(w: float, h: float) -> void:
 	var rx := p.position.x + p.size.x * 0.56 + 28.0
 	var rw := p.end.x - rx - 36.0
 	var yy := p.position.y + 100.0
-	for k in mini(res.size(), 7):
+	for k in mini(res.size(), 6):
 		var it: Dictionary = res[k]
 		var cr := Rect2(rx, yy, 30, 40)
 		if it.get("cover") is Texture2D:
@@ -7636,6 +7955,6 @@ func _draw_busca(w: float, h: float) -> void:
 		_text(str(ROM_SYSTEMS[sid]["badge"]) if ROM_SYSTEMS.has(sid) else "SkyStation", Vector2(rx, yy + 26), 13,
 			Color(MUTED, e), true, rw, HORIZONTAL_ALIGNMENT_RIGHT)
 		yy += 48.0
-	if res.size() > 7:
-		_text("+ %d" % (res.size() - 7), Vector2(rx + 44, yy + 20), 15, Color(MUTED, e))
+	if res.size() > 6:
+		_text("+ %d" % (res.size() - 6), Vector2(rx + 44, yy + 14), 15, Color(MUTED, e))
 	_store_dicas([["A", "Digitar"], ["B", "Apagar"], ["Y", "Ver resultado"]], p.end.x - 36.0, p.end.y - 26.0, e)
