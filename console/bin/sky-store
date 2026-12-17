@@ -126,6 +126,46 @@ def icone_flatpak(app_id):
     return ""
 
 
+# 17/dez: só a Steam e o Heroic (flatpak) tinham ícone na loja. Os outros apps procuram o ícone que o próprio
+# programa instala (pacman/AppImage) e, para os apps do SkyStation, a capa da pasta do jogo.
+NOMES_ICONE = {
+    "rpcs3": ["rpcs3", "net.rpcs3.RPCS3"], "pcsx2": ["PCSX2", "pcsx2", "net.pcsx2.PCSX2"],
+    "cemu": ["info.cemu.Cemu", "cemu"], "vita3k": ["vita3k", "Vita3K"], "shadps4": ["shadps4", "net.shadps4.shadPS4"],
+    "xemu": ["xemu", "app.xemu.xemu"], "xenia": ["xenia", "xenia-canary"], "xenia-edge": ["xenia", "xenia-edge"],
+    "moonlight": ["com.moonlight_stream.Moonlight", "moonlight"], "nucleos": ["retroarch", "org.libretro.RetroArch"],
+    "steam": ["steam", "com.valvesoftware.Steam"], "heroic": ["heroic", "com.heroicgameslauncher.hgl"],
+    "geforcenow": ["com.nvidia.geforcenow"], "mangohud": ["mangohud"],
+}
+PASTAS_ICONE = ["/usr/share/icons/hicolor/{t}/apps/{n}.png", "/usr/share/pixmaps/{n}.png",
+                os.path.expanduser("~/.local/share/icons/hicolor/{t}/apps/{n}.png"), "/opt/{i}/{n}.png", "/opt/{i}/icon.png"]
+
+
+def icone_sistema(e):
+    """Ícone do app/emulador: o do flatpak, o que o programa instalou, ou vazio (a loja desenha uma capa)."""
+    ic = icone_flatpak(e.get("flatpak", ""))
+    if ic:
+        return ic
+    ident = e.get("id", "")
+    for n in NOMES_ICONE.get(ident, [ident]):
+        for t in ("256x256", "512x512", "128x128", "96x96", "64x64", "48x48"):
+            for modelo in PASTAS_ICONE:
+                c = modelo.format(t=t, n=n, i=ident)
+                if os.path.isfile(c):
+                    return c
+    return ""
+
+
+def capa_sistema(e):
+    """A capa (cover.png) da pasta do app no SkyStation, quando ele abre como jogo (Moonlight, Nuvem, YouTube…)."""
+    if not e.get("jogo"):
+        return ""
+    for nome in ("cover.png", "cover.jpg", "capa.png"):
+        c = os.path.join(JOGOS_SISTEMA, e["jogo"], nome)
+        if os.path.isfile(c):
+            return c
+    return ""
+
+
 def curto(sistema, nome):
     if not sistema:
         return ""
@@ -174,12 +214,12 @@ def itens_sistema():
         if t.get("fim") and t.get("ok") is False and time.time() - t.get("t", 0) < 86400:
             desc += f"\n\nÚltima tentativa: {t.get('message', '')}"
         itens.append({
-            "icone": icone_flatpak(e.get("flatpak", "")), "sistema_curto": curto(e.get("sistema", ""), e["nome"]),
+            "icone": icone_sistema(e), "sistema_curto": curto(e.get("sistema", ""), e["nome"]),
             "slug": SISTEMA + e["id"], "nome": e["nome"], "tipo": tipo, "resumo": e.get("resumo", ""),
             "descricao": desc, "autor": "Projeto oficial" if tipo == "emulador" else "SkyStation",
             "oficial": True, "sistema": True, "instalavel": True, "instalado": tem,
             "atualizar": bool(e.get("atualizar")), "versao": {"versao": nova or tem or "", "tamanho": 0},
-            "verificado": ver, "capa_local": "", "acoes": acoes,
+            "verificado": ver, "capa_local": capa_sistema(e), "acoes": acoes, "id_sistema": e["id"],
             "pasta_jogo": os.path.join(JOGOS_SISTEMA, e["jogo"]) if e.get("jogo") else "",
         })
     return itens

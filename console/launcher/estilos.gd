@@ -52,6 +52,89 @@ func desenhar(estilo: String, w: float, h: float, a: float) -> void:
 			_neon(w, h, a)
 		_:
 			_cinema(w, h, a)
+	_assinatura(estilo, w, h, a)
+
+
+# ---------------------------------------------------------------- 17/dez: a assinatura de cada tema
+# Um detalhe por cima do desenho que dá a cara do tema: luz que respira no Névoa, vinheta e grão de filme
+# no Cinema, grade de pontos no Mosaico, estrelas e brilho no horizonte no Neon, tubo de CRT no Terminal e
+# varredura de radar no Holo. Tudo leve: no modo leve ou com gráficos baixos fica só a parte parada.
+
+func _assinatura(estilo: String, w: float, h: float, a: float) -> void:
+	if a <= 0.01:
+		return
+	var t := float(Time.get_ticks_msec()) / 1000.0
+	var vivo: bool = not (m.low_gfx or m.modo_leve)
+	var acc: Color = m.accent
+	match estilo:
+		"nevoa":
+			if vivo:   # duas luzes grandes que flutuam devagar atrás do conteúdo, como névoa iluminada
+				m._glow(Vector2(w * (0.78 + 0.05 * sin(t * 0.11)), h * (0.22 + 0.04 * cos(t * 0.13))), w * 0.42,
+					Color(acc, 0.10 * a))
+				m._glow(Vector2(w * (0.18 + 0.04 * cos(t * 0.09)), h * (0.86 + 0.03 * sin(t * 0.12))), w * 0.36,
+					Color(acc.lerp(Color("ff9ad5"), 0.5), 0.07 * a))
+			m._grad(Rect2(0, 0, w, 3), Color(acc, 0.0), Color(acc, 0.55 * a))   # fio de luz no alto
+		"cinema":
+			var esc := Color(0, 0, 0, 0.55 * a)
+			m._grad(Rect2(0, 0, w * 0.10, h), esc, Color(0, 0, 0, 0))
+			m._grad(Rect2(w * 0.90, 0, w * 0.10, h), Color(0, 0, 0, 0), esc)
+			m._grad(Rect2(0, h - h * 0.06, w, h * 0.06), Color(0, 0, 0, 0), Color(0, 0, 0, 0.5 * a), false)
+			if vivo:   # grão de filme: pontinhos que mudam 12 vezes por segundo
+				var rng := RandomNumberGenerator.new()
+				rng.seed = int(t * 12.0)
+				for i in 90:
+					var c := 1.0 if rng.randf() > 0.5 else 0.0
+					m.draw_rect(Rect2(rng.randf() * w, rng.randf() * h, 2, 2), Color(c, c, c, 0.05 * a))
+		"mosaico":
+			var passo := 28.0
+			var cor := Color(acc, 0.05 * a)
+			var y := passo * 0.5
+			while y < h:
+				var x := passo * 0.5
+				while x < w:
+					m.draw_rect(Rect2(x, y, 2, 2), cor)
+					x += passo
+				y += passo
+		"neon":
+			var hz := 380.0   # o mesmo horizonte do chão quadriculado do _neon
+			if vivo:
+				var rng := RandomNumberGenerator.new()
+				rng.seed = 1984
+				for i in 60:   # estrelas que piscam no céu, acima do horizonte
+					var p := Vector2(rng.randf() * w, rng.randf() * h * 0.32)
+					var b := 0.35 + 0.65 * absf(sin(t * (0.6 + rng.randf() * 1.4) + rng.randf() * 6.0))
+					m.draw_rect(Rect2(p, Vector2(2, 2)), Color(1, 0.85, 1, 0.5 * b * a))
+				m._glow(Vector2(w * 0.5, hz), w * 0.45, Color(acc, (0.10 + 0.04 * sin(t * 1.3)) * a))
+			m._grad(Rect2(0, hz - 1, w * 0.5, 2), Color(acc, 0.0), Color(acc, 0.7 * a))
+			m._grad(Rect2(w * 0.5, hz - 1, w * 0.5, 2), Color(acc, 0.7 * a), Color(acc, 0.0))
+		"terminal":
+			var y := 0.0
+			while y < h:   # linhas do tubo de CRT
+				m.draw_rect(Rect2(0, y, w, 1), Color(0, 0, 0, 0.16 * a))
+				y += 3.0
+			if vivo:   # faixa clara que rola devagar, como num monitor antigo
+				var fy := fmod(t * 60.0, h + 160.0) - 80.0
+				m._grad(Rect2(0, fy, w, 80), Color(acc, 0.0), Color(acc, 0.035 * a), false)
+			var esc := Color(0, 0, 0, 0.45 * a)
+			m._grad(Rect2(0, 0, w * 0.06, h), esc, Color(0, 0, 0, 0))
+			m._grad(Rect2(w * 0.94, 0, w * 0.06, h), Color(0, 0, 0, 0), esc)
+			m._grad(Rect2(0, 0, w, h * 0.05), esc, Color(0, 0, 0, 0), false)
+			m._grad(Rect2(0, h * 0.95, w, h * 0.05), Color(0, 0, 0, 0), esc, false)
+		"holo":
+			var l := 26.0
+			var mg := 14.0
+			var cor := Color(acc, 0.55 * a)
+			for c in [Vector2(mg, mg), Vector2(w - mg, mg), Vector2(mg, h - mg), Vector2(w - mg, h - mg)]:
+				var sx := 1.0 if c.x < w * 0.5 else -1.0
+				var sy := 1.0 if c.y < h * 0.5 else -1.0
+				m.draw_line(c, c + Vector2(l * sx, 0), cor, 2.0)
+				m.draw_line(c, c + Vector2(0, l * sy), cor, 2.0)
+			if vivo:   # varredura de radar descendo a tela
+				var vy := fmod(t * 0.18, 1.0) * h
+				m._grad(Rect2(0, vy - 60, w, 60), Color(acc, 0.0), Color(acc, 0.06 * a), false)
+				m.draw_rect(Rect2(0, vy, w, 1), Color(acc, 0.22 * a))
+				var hex := "%06X · SYNC %02d%% · %s" % [int(t * 977.0) % 0xFFFFFF, int(60 + 39 * absf(sin(t * 0.7))), _hora()]
+				_t(hex, Vector2(mg + 8, h - mg - 8), 11, Color(acc, 0.55 * a))
 
 
 # ---------------------------------------------------------------- ajudantes
@@ -200,6 +283,9 @@ func _capa(it: Dictionary, r: Rect2, a: float, fundo_acao: Color = Color(0, 0, 0
 	# capa do jogo; sem capa, a caixa gerada do main.gd; ação (Wi-Fi, Desligar…) vira um bloco com o ícone
 	var k := str(it.get("kind", ""))
 	var tex := _miniatura(it)
+	if bool(it.get("redondo", false)) and (tex != null or str(it.get("glyph", "")) != ""):
+		m._icone_app(tex, r, a, _cor_item(it), str(it.get("glyph", "")))   # 17/dez: apps com ícone redondo
+		return
 	if tex != null:
 		_cobrir(tex, r, Color(1, 1, 1, a))
 		if it.get("original", false):
